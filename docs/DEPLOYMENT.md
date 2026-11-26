@@ -4,13 +4,18 @@ The supported runtime is `app.main:app`. It serves `frontend/` and the database-
 
 For the isolated Windows 8081 experiment, independent PostgreSQL databases, and production release gates, see [the platform execution ledger](PLATFORM_EXECUTION_LEDGER.md). Do not use the historical staging procedures below as authorization to copy production data or restart production.
 
-## UI revamp deployment handoff
+On 2026-11-27, both production readiness endpoints reported PostgreSQL; the
+inspected production configuration targeted the same PostgreSQL database for
+telemetry and modules. Verify the running configuration before operating on any
+database. The historical SQLite cutover notes below are not current configuration.
+
+## Historical UI revamp deployment handoff
 
 ### Server-wide production module storage
 
-The current Windows production module database is
+At the time of this historical cutover, the Windows production module database was
 `C:\ProgramData\ITOM\data\modules.db`, outside the deployment user's profile.
-The actual production environment uses:
+The production environment then used:
 
 ```dotenv
 DATABASE_URL_2='sqlite+aiosqlite:///C:\ProgramData\ITOM\data\modules.db'
@@ -421,8 +426,8 @@ controlled 8080 cutover. Verify both readiness endpoints and the original
 source scheduler afterward. Preparation is not a deployment or authorization
 to run the release alongside production with synchronization enabled.
 
-Vendor, Knowledge (including uploaded file bytes) and workbook Assets always use
-this shared, server-side SQLite file. If unset, `DATABASE_URL_2` defaults to the
+In this historical SQLite example, Vendor, Knowledge (including uploaded file
+bytes) and workbook Assets use a shared, server-side SQLite file. If unset, `DATABASE_URL_2` defaults to the
 same new filename; an explicitly blank/invalid value is rejected. There is no
 single-database fallback. Relative module paths resolve from the repository root,
 independently of `SQLITE_DB_PATH`; using the primary SQLite file is rejected.
@@ -433,11 +438,14 @@ Run the independent migrations before launching the updated API:
 .venv\Scripts\python.exe -m alembic -c alembic-modules.ini upgrade head
 ```
 
-This creates only the five module tables and `module_alembic_version`. It does
-not connect to or migrate PostgreSQL. The separate baseline reuses the frozen
+This creates only the five module tables and `module_alembic_version` in the
+configured module database. It does not connect to the primary PostgreSQL
+database when `DATABASE_URL_2` points to a separate SQLite file; it can also
+target PostgreSQL. The separate baseline reuses the frozen
 definitions from revisions 0011–0013 without changing the existing primary
 migration chain. Historical module tables may remain in a previously migrated
-primary database; they are not read, written or dropped by these workspaces.
+primary database; when the module target is separate, these workspaces do not
+read, write or drop those primary tables.
 Non-production primary bootstrap now creates telemetry tables only. Module
 schemas must be initialized through their migration command in all environments.
 

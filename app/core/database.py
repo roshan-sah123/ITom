@@ -56,22 +56,6 @@ def _sqlite_url(project_root: Optional[str] = None) -> str:
 SQLITE_URL = _sqlite_url()
 
 
-def _is_db_reachable(db_url: str) -> bool:
-    """Fast socket probe to verify if the configured database host/port is reachable."""
-    import socket
-    from urllib.parse import urlparse
-    try:
-        test_url = db_url.replace("+asyncpg", "") if "+asyncpg" in db_url else db_url
-        parsed = urlparse(test_url)
-        host = parsed.hostname or "localhost"
-        port = parsed.port or 5432
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.5)
-            return sock.connect_ex((host, port)) == 0
-    except Exception:
-        return False
-
-
 def _create_sqlite_engine(url: str) -> AsyncEngine:
     """Create a local engine that lets portal reads coexist with sync writes."""
     sqlite_engine = create_async_engine(
