@@ -31,6 +31,7 @@ Prefer existing components, design tokens, and shared helpers. The ignored `not-
 - Preserve working search, filter, sort, pagination, export, and drill-down behavior. For large inventories, use the table toolbar and footer patterns already in the relevant workspace; do not impose one fixed table layout on every view.
 - Keep the layout usable at narrow widths. Follow existing breakpoints, allow navigation to remain reachable, stack summary and chart regions when needed, and avoid forcing wide data tables to shrink unreadably.
 - Preserve semantic HTML and keyboard access. Give controls clear accessible names, expose selected navigation state, keep visible focus indicators, use live regions for meaningful async status, and do not rely on color alone to communicate health or failure.
+- Use [WCAG 2.2](https://www.w3.org/TR/WCAG22/) AA as an accessibility target for changed workflows: check keyboard operation, unobscured focus, contrast, zoom/reflow, and target sizes. Combine automated checks with manual review; do not claim conformance without an audit.
 - Use safe DOM update patterns already present in the project. When HTML strings are necessary, escape untrusted values for the correct context. Reuse shared chart lifecycle helpers so rerenders do not leave duplicate instances or handlers.
 
 ## Before finishing
