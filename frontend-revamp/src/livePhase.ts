@@ -63,7 +63,7 @@ export async function loadAutomatedPhaseSources(
       text += ` · last attempt: ${statusEntry.last_attempt_status}`;
     }
     live[source] = text;
-    if (statusEntry.status !== "FRESH" || typeof statusEntry.last_synchronized_at !== "string" ||
+    if (!["FRESH", "STALE"].includes(statusEntry.status) || typeof statusEntry.last_synchronized_at !== "string" ||
         (typeof statusEntry.last_attempt_status === "string" && statusEntry.last_attempt_status !== "SUCCESS")) return;
     try {
       const timestamp = statusEntry.last_synchronized_at;
@@ -81,7 +81,7 @@ export async function loadAutomatedPhaseSources(
       const after = (fresh.sources as Record<string, unknown>)[source.toUpperCase()];
       if (!after || typeof after !== "object") throw new Error("Freshness changed");
       const afterEntry = after as Record<string, unknown>;
-      if (afterEntry.last_synchronized_at !== timestamp || afterEntry.status !== "FRESH" ||
+      if (afterEntry.last_synchronized_at !== timestamp || !["FRESH", "STALE"].includes(String(afterEntry.status)) ||
           (typeof afterEntry.last_attempt_status === "string" && afterEntry.last_attempt_status !== "SUCCESS")) {
         throw new Error("Freshness changed");
       }

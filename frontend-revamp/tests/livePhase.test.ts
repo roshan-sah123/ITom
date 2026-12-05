@@ -48,6 +48,25 @@ test("one failed source inventory does not hide other fresh source snapshots", a
   assert.match(result.live.Ivanti, /inventory read incomplete/);
 });
 
+test("stale persisted source snapshots remain visible and marked stale", async () => {
+  const freshness = {
+    sources: {
+      CROWDSTRIKE: {status:"STALE", last_synchronized_at:time, last_attempt_status:"SUCCESS"},
+    },
+  };
+  const read = async (path: string) => {
+    if (path === "/api/v1/system/freshness") return freshness;
+    if (path.includes("source_system=CROWDSTRIKE")) return {
+      ...page,
+      items:[{...row,source_system:"CROWDSTRIKE",source_id:"falcon",name:" falcon "}],
+    };
+    throw new Error("unavailable");
+  };
+  const result = await loadAutomatedPhaseSources(freshness, {}, read);
+  assert.equal(result.verified.CrowdStrike?.hosts.size, 1);
+  assert.match(result.live.CrowdStrike, /^STALE/);
+});
+
 test("endpoint reconciliation hides unrelated SolarWinds snapshot failures", () => {
   assert.deepEqual(
     visibleSnapshotErrors(["solarwinds", "groups", "freshness"], true),
