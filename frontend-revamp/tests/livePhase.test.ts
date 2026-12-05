@@ -51,7 +51,7 @@ test("one failed source inventory does not hide other fresh source snapshots", a
 test("stale persisted source snapshots remain visible and marked stale", async () => {
   const freshness = {
     sources: {
-      CROWDSTRIKE: {status:"STALE", last_synchronized_at:time, last_attempt_status:"SUCCESS"},
+      CROWDSTRIKE: {status:"STALE", last_synchronized_at:time, last_attempt_status:"FAILED"},
     },
   };
   const read = async (path: string) => {
