@@ -1,8 +1,88 @@
 # Deployment
 
+## Optional Zscaler Client Connector inventory
+
+The ZSCALER source targets the default commercial OneAPI `getDevices` listing,
+not the legacy ZIA API. Configure `ZCC_VANITY_DOMAIN` (the single ZIdentity
+tenant label), `ZCC_CLIENT_ID`, `ZCC_CLIENT_SECRET`, and `ZCC_ENABLED=true`
+only in an approved collector environment. Use a Client Connector read-only role.
+Before scheduling, run `python scripts/run_live_sync.py --source zscaler --dry-run`
+and verify the device count against the enrolled-device console at the same scope.
+The adapter expects JSON array pages and requests an explicit terminal empty
+page even after a short page. Validate that behavior for the tenant before
+authorizing retirement. A first empty page, malformed row, repeated UDID or
+failed page fails the run. Registration state is stored as evidence rather
+than inferred agent health. Disable the flag to stop future extraction.
+The 8081 experimental launcher keeps this connector off. See the vendor's
+[device operations](https://github.com/zscaler/zscaler-sdk-python/blob/master/zscaler/zcc/devices.py).
+
+## Optional CrowdStrike Falcon US-2 collector
+
+The collector authenticates to the fixed US-2 HTTPS endpoint and reads
+visible hosts with the [Falcon Hosts](https://developer.crowdstrike.com/api-reference/collections/hosts/)
+combined listing. Configure `FALCON_ENABLED`, `FALCON_CLIENT_ID` and
+`FALCON_CLIENT_SECRET` in the approved collector environment, using a rotated
+Hosts: Read registration. Keep scheduling off during initial verification.
+Run `python scripts/run_live_sync.py --source crowdstrike --dry-run` against
+that environment, then compare the count with visible hosts in Falcon.
+It requires a nonzero, stable pagination total, unique device IDs and a
+valid continuation until the total is reached. A partial response, throttling,
+or failed authentication fails the run; the next scheduled cycle can retry.
+Enabled ALL cycles use the existing audited CMDB ingestion path. No migration
+is needed. Disable the flag to stop collection without deleting history.
+The isolated 8081 launcher does not inherit these credentials.
+
+## Optional Ivanti Neurons inventory source
+
+The reconciliation view does not require Ivanti to be enabled. It shows hostnames
+from each verified feed and identifies gaps in other verified feeds. Unavailable
+feeds are marked unknown and keep the four-source coverage percentage unavailable.
+Persisted stale snapshots remain visible and are explicitly labeled stale. A failed
+refresh advances neither retirement nor freshness; it does not erase the prior
+successful snapshot. Stale snapshots are never scored as fresh coverage evidence.
+
+The main loopback portal exposes the automated-only reconciliation view at
+`http://127.0.0.1:8081/#dex-reconciliation` (Digital Workspace → Endpoint
+reconciliation). Digital Workspace displays reconciliation KPIs, the source
+matrix and managed endpoint details together without a view switch. Opening DEX reads
+the current database; it neither starts a collector nor changes source access.
+DEX KPI cards show observed normalized hostnames from available sources, but
+withhold all-four, source-only, and coverage percentage until every source is
+available. A zero denominator has no percentage.
+
+Ivanti uses the existing locked sync runner, CMDB, per-source run audit and
+freshness endpoint; no schema migration is required. The source is off by
+default and the isolated 8081 launcher explicitly disables it. Do not copy
+production credentials or enable ingestion in that launcher.
+
+In an approved ingestion environment, provision `IVANTI_HOST` (registered
+tenant hostname under `ivanticloud.com`, not a URL), `IVANTI_TENANT_ID`,
+`IVANTI_CLIENT_ID`, and `IVANTI_CLIENT_SECRET` through runtime configuration.
+`IVANTI_ENABLED=true` adds IVANTI to enabled ALL runs. Before allowing scheduled
+runs, keep the scheduler off, verify the DB destination and use
+`python scripts/run_live_sync.py --source ivanti --dry-run` with an authorized
+test registration. Compare the returned count with Neurons at the same scope.
+Then use the same runner without `--dry-run` only for an approved write.
+Disabling `IVANTI_ENABLED` stops further extraction without deleting stored CIs.
+
+The adapter targets the Neurons [inventory devices API](https://docs.ivanti.com/neurons-api/devices).
+It requires a JSON token response with `access_token`, a nonempty dataset with
+`@odata.count`, unique `DiscoveryId` values, and complete same-origin device
+pagination. Unsupported tenant responses fail closed rather than retiring CIs.
+Discovery does not establish a healthy agent. Tenant verification is still
+required before enabling ingestion.
+
 The supported runtime is `app.main:app`. It serves `frontend/` and the database-backed API on one listener. The former file-based HTTP daemon and its remote deployment script have been retired.
 
 For the isolated Windows 8081 experiment, independent PostgreSQL databases, and production release gates, see [the platform execution ledger](PLATFORM_EXECUTION_LEDGER.md). Do not use the historical staging procedures below as authorization to copy production data or restart production.
+
+To schedule Intune collection into the isolated 8081 database without enabling
+the experimental API scheduler, run
+`scripts\run_experimental_intune_collector.ps1 -CheckOnly` first. The collector
+reads the production Graph credential only at runtime, selects the experimental
+database from the separate environment file, and exits after one audited sync.
+Schedule that one-shot script externally; do not copy Graph secrets into the
+experimental environment or task command line.
 
 On 2026-11-27, both production readiness endpoints reported PostgreSQL; the
 inspected production configuration targeted the same PostgreSQL database for
@@ -783,3 +863,66 @@ does not replace a migration test against an isolated PostgreSQL server.
 - `python scripts/run_live_sync.py --source all`: explicitly fetch and persist live telemetry; requires credentials and source connectivity.
 
 Keep databases, snapshot files, backups and exports out of the image and Git. Back up the configured datastore before schema changes. See [troubleshooting](TROUBLESHOOTING.md).
+# Local endpoint reconciliation preview
+
+On loopback port 8081, Digital Workspace includes a browser-only pilot for
+CrowdStrike and Zscaler. Load a complete, sanitized JSON test snapshot for
+each source using the format shown in the panel. Reloading clears the
+snapshots; a failed replacement retains the previous file. CSV exports are
+derived from the filtered test rows, not from either vendor's live fleet.
+Do not upload credentials or production inventory. This preview does not
+enable ingestion, write the CMDB, or assign five-platform compliance.
+
+### Device fields for the two-source pilot
+
+The staging preview opens in automated CMDB mode. While open it polls the
+same-origin `/api/v1/system/freshness` endpoint every minute after the previous
+read finishes. For a changed successful fresh sync it pages `/api/v1/cmdb/cis`
+by source and checks the success timestamp again after retrieval. Incomplete,
+stale, or failed sources are excluded from current coverage. Last good records
+remain in storage. Local test files are supported in a separate mode and are
+never mixed into automated counts. The browser does not trigger ingestion.
+No current vendor inventory is implied by a successful freshness request.
+For Ivanti cloud verify the Neurons People and Device Inventory API and the
+tenant's app registration before onboarding. Do not enable live collection in
+the default isolated staging launcher. Keep the two-source pilot available for
+testing its activity rules.
+
+For an independently deployable preview, build from `frontend-revamp` with
+`npm run build -- --mode endpoint-preview`. Publish only the generated
+`frontend/endpoint-pilot/` directory beneath the verified 8081 static root;
+leave the existing portal shell unchanged. Open
+`http://127.0.0.1:8081/endpoint-pilot/endpoint-preview.html` on the staging machine.
+The link opens the Digital Workspace reconciliation component in an isolated
+preview frame. It makes no authenticated portal API requests; the integrated
+view in the current React shell also exposes the component as a workspace tab.
+Coverage and missing counts require both complete test snapshots. Activity uses
+the latest snapshot timestamp as its reference, not the browser clock. A device
+is active if any valid last seen falls within the inclusive 30-day window;
+inactivity requires both sources loaded and old timestamps for every reported
+identity. Otherwise activity is unknown. A filtered CSV reflects the same
+coverage delta and activity columns as the inventory.
+
+These are documented vendor fields, not findings about the tenant. A read-only
+test run must confirm the product, scopes, pagination, timestamp representation,
+and which optional fields are populated before enabling live reconciliation.
+
+| UI evidence | Falcon Hosts | Zscaler Client Connector |
+|---|---|---|
+| Match and source identity | `hostname`, `device_id` | `machineHostname`, `udid` |
+| OS and installed client version | `os_version`, `agent_version` | `osVersion`, `agentVersion` |
+| Device last seen (not ITOM sync time) | `last_seen` | `last_seen_time`, if returned; do not silently substitute registration time |
+| User context | `last_login_user` (not the assigned owner) | `user` (not necessarily the owner) |
+| Source-specific details | `serial_number`, `status` (host status) | `registrationState`, `tunnelVersion` |
+
+Use the [CrowdStrike host model](https://github.com/CrowdStrike/gofalcon/blob/main/falcon/models/deviceapi_device_swagger.go)
+and [Falcon Hosts operations](https://github.com/CrowdStrike/falconpy/blob/main/src/falconpy/_endpoint/_hosts.py)
+for the Falcon adapter. For Zscaler, verify the tenant has the **Client Connector**
+inventory service described by its [device model](https://github.com/zscaler/zscaler-sdk-python/blob/master/zscaler/zcc/models/devices.py)
+and [device operations](https://github.com/zscaler/zscaler-sdk-python/blob/master/zscaler/zcc/devices.py);
+a ZIA API URL does not establish access to that service.
+
+Select a hostname to see each source's evidence separately. Missing fields are
+not reported, not false. Shared hostnames with multiple IDs need identity review.
+Presence, registration and last contact do not establish online state, encryption,
+agent health, patch compliance, or vulnerability findings.
