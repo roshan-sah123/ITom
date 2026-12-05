@@ -91,13 +91,14 @@ Use the commands above according to the configured environment. Live connectivit
 
 | Path | Purpose |
 | --- | --- |
-| `frontend/` | Current browser application and static assets |
+| `frontend/` | Built browser application and static deployment assets |
 | `frontend-revamp/` | Editable React frontend, build configuration, and data mapping tests |
 | `app/api/v1/endpoints/` | Versioned HTTP routes |
-| `app/services/` | Sync orchestration and application logic |
+| `app/services/` | Application and sync orchestration |
 | `app/repositories/` | Database reads and aggregates |
 | `app/models/`, `app/schemas/` | Persistence models and API serialization |
-| `src/sync/` | Intune Graph and SolarWinds clients |
+| `app/workers/` | Scheduler and periodic sync entry point |
+| `src/sync/` | Intune Graph, SolarWinds SWIS, and source adapter clients |
 | `alembic/` | Database migrations |
 | `scripts/` | Operations, local startup, and connectivity utilities |
 | `tests/` | Unit and integration checks |
