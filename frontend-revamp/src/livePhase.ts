@@ -9,15 +9,32 @@ export async function loadLiveSource(source: Source, timestamp: string, read: (p
   const asOf = new Date(timestamp).toISOString();
   const devices = [];
   const seen = new Set<string>();
-  let total: number | undefined;
-  for (let page = 1; page <= 500; page++) {
-    const data = await read(`/api/v1/cmdb/cis?source_system=${source.toUpperCase()}&page_size=100&page=${page}`);
-    if (!object(data) || data.page !== page || data.page_size !== 100 || !Array.isArray(data.items) ||
-        typeof data.total !== "number" || !Number.isInteger(data.total) || data.total < 0 || data.total > 50000 ||
-        (total !== undefined && total !== data.total) || data.total_pages !== Math.ceil(data.total / 100) ||
-        data.has_next !== (page < data.total_pages) || data.items.length !== Math.min(100, data.total - seen.size))
+  const pageSize = 5000;
+  const readPage = async (page: number) => {
+    return read(`/api/v1/cmdb/reconciliation?source_system=${source.toUpperCase()}&page_size=${pageSize}&page=${page}`);
+  };
+  const first = await readPage(1);
+  if (!object(first) || first.page !== 1 || first.page_size !== pageSize || !Array.isArray(first.items) ||
+      typeof first.total !== "number" || !Number.isInteger(first.total) || first.total < 0 || first.total > 50000 ||
+      first.total_pages !== Math.ceil(first.total / pageSize) ||
+      first.has_next !== (first.total_pages > 1) || first.items.length !== Math.min(pageSize, first.total))
+    throw new Error("Incomplete CMDB page");
+  const total = first.total;
+  const totalPages = first.total_pages;
+  const pages: unknown[] = [first];
+  for (let start = 2; start <= totalPages; start += 4) {
+    const end = Math.min(start + 3, totalPages);
+    const batch = await Promise.all(Array.from({length:end-start+1}, (_, index) => readPage(start + index)));
+    pages.push(...batch);
+  }
+  for (let index = 0; index < pages.length; index++) {
+    const page = index + 1;
+    const data = pages[index];
+    if (!object(data) || data.page !== page || data.page_size !== pageSize || !Array.isArray(data.items) ||
+        data.total !== total || data.total_pages !== Math.ceil(total / pageSize) ||
+        data.has_next !== (page < data.total_pages) ||
+        data.items.length !== Math.min(pageSize, total - (page - 1) * pageSize))
       throw new Error("Incomplete CMDB page");
-    total = data.total;
     for (const ci of data.items) {
       if (!object(ci) || ci.source_system !== source.toUpperCase() || ci.is_active === false ||
           typeof ci.source_id !== "string" || seen.has(ci.source_id.trim())) throw new Error("Invalid CMDB identity");
@@ -28,16 +45,16 @@ export async function loadLiveSource(source: Source, timestamp: string, read: (p
         associated_user:a.user_principal_name, compliance_state:a.raw_compliance_state ?? ci.status,
         host_status:a.host_status, registered_user:a.registered_user, registration_state:a.registration_state});
     }
-    if (!data.has_next && seen.size === total) return parsePilotSnapshot({source,asOf,devices}, source);
   }
-  throw new Error("CMDB page limit exceeded");
+  if (seen.size !== total) throw new Error("Incomplete CMDB page");
+  return parsePilotSnapshot({source,asOf,devices}, source);
 }
 
 export async function loadAutomatedPhaseSources(
   body: unknown,
   cache: Snapshots,
   read: (path: string) => Promise<unknown>,
-): Promise<{live: Record<string, string>; verified: Snapshots}> {
+): Promise<{live: Record<string, string>; verified: Snapshots; current: Snapshots; uncertain: Source[]}> {
   if (!body || typeof body !== "object" || !("sources" in body) ||
       !body.sources || typeof body.sources !== "object" || Array.isArray(body.sources)) {
     throw new Error("Staging freshness unavailable");
@@ -45,6 +62,8 @@ export async function loadAutomatedPhaseSources(
   const entries = body.sources as Record<string, unknown>;
   const live: Record<string, string> = {};
   const verified: Snapshots = {};
+  const current: Snapshots = {};
+  const uncertain: Source[] = [];
   await Promise.all(sources.map(async (source) => {
     const entry = entries[source.toUpperCase()];
     if (entry === undefined) return;
@@ -63,12 +82,16 @@ export async function loadAutomatedPhaseSources(
       text += ` · last attempt: ${statusEntry.last_attempt_status}`;
     }
     live[source] = text;
-    if (!["FRESH", "STALE"].includes(statusEntry.status) || typeof statusEntry.last_synchronized_at !== "string") return;
+    if (!["FRESH", "STALE"].includes(statusEntry.status) ||
+        typeof statusEntry.last_synchronized_at !== "string") return;
+    const isCurrent = statusEntry.status === "FRESH" && statusEntry.last_attempt_status === "SUCCESS";
+    if (!isCurrent) uncertain.push(source);
     try {
       const timestamp = statusEntry.last_synchronized_at;
       const cached = cache[source];
       if (cached && cached.asOf === new Date(timestamp).toISOString()) {
         verified[source] = cached;
+        if (isCurrent) current[source] = cached;
         return;
       }
       const snapshot = await loadLiveSource(source, timestamp, read);
@@ -80,13 +103,31 @@ export async function loadAutomatedPhaseSources(
       const after = (fresh.sources as Record<string, unknown>)[source.toUpperCase()];
       if (!after || typeof after !== "object") throw new Error("Freshness changed");
       const afterEntry = after as Record<string, unknown>;
-      if (afterEntry.last_synchronized_at !== timestamp || !["FRESH", "STALE"].includes(String(afterEntry.status))) {
+      if (afterEntry.last_synchronized_at !== timestamp ||
+          !["FRESH", "STALE"].includes(String(afterEntry.status))) {
         throw new Error("Freshness changed");
       }
       verified[source] = snapshot;
+      if (afterEntry.status === "FRESH" && afterEntry.last_attempt_status === "SUCCESS") {
+        current[source] = snapshot;
+      }
+      else if (isCurrent) {
+        uncertain.push(source);
+      }
+      if (!isCurrent || afterEntry.status !== "FRESH" || afterEntry.last_attempt_status !== "SUCCESS") {
+        live[source] += " · persisted evidence retained; excluded from current coverage";
+      }
     } catch {
       live[source] += " · inventory read incomplete; excluded from current coverage";
     }
   }));
-  return {live, verified};
+  for (const source of sources) {
+    const retained = cache[source];
+    if (retained && !verified[source]) {
+      verified[source] = retained;
+      if (!uncertain.includes(source)) uncertain.push(source);
+      live[source] = `${live[source] ?? "Unavailable"} · previous persisted evidence retained; excluded from current coverage`;
+    }
+  }
+  return {live, verified, current, uncertain};
 }

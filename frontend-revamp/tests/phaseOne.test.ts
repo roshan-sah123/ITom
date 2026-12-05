@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { phaseMatrix, phaseKpis, readPhaseFile } from "../src/phaseOne.ts";
+import { evidenceStatus, phaseMatrix, phaseKpis, readPhaseFile } from "../src/phaseOne.ts";
 test("available feeds show confirmed gaps even when other feeds are deferred", () => {
   const asOf = "2026-01-01T12:00:00Z";
   const snapshots = {
@@ -27,4 +27,28 @@ test("unknown source does not establish a four-source gap; complete empty source
   assert.deepEqual(phaseKpis(phaseMatrix(initial), initial), {observed:1,covered:null,only:null,percent:null});
   assert.deepEqual(phaseKpis([], {}), {observed:null,covered:null,only:null,percent:null});
   assert.throws(() => readPhaseFile(file("Other", [])));
+});
+
+test("stale evidence does not establish current device absence", () => {
+  const asOf = "2026-01-01T12:00:00Z";
+  const snapshots = {
+    Intune: readPhaseFile({source:"Intune", asOf, devices:[{id:"i", hostname:"pc-a"}]}),
+    CrowdStrike: readPhaseFile({source:"CrowdStrike", asOf, devices:[{id:"f", hostname:"pc-b"}]}),
+  };
+  const rows = phaseMatrix(snapshots, new Set(["Intune", "CrowdStrike"]));
+  assert.deepEqual(rows.map(r => [r.hostname, r.states[0], r.states[2], r.delta]), [
+    ["PC-A", "Yes (stale)", "Unknown", "Incomplete evidence"],
+    ["PC-B", "Unknown", "Yes (stale)", "Incomplete evidence"],
+  ]);
+  assert.deepEqual(phaseKpis(rows, snapshots, [], {}), {
+    observed:2, covered:null, only:null, percent:null,
+  });
+
+  test("evidence status remains explicit and never promotes stale data to fresh", () => {
+    assert.equal(evidenceStatus("FRESH · last attempt SUCCESS", true, false), "Fresh");
+    assert.equal(evidenceStatus("FRESH · last attempt FAILED", true, true), "Stale");
+    assert.equal(evidenceStatus("STALE · persisted evidence retained", true, true), "Stale");
+    assert.equal(evidenceStatus("UNAVAILABLE", false, false), "Unavailable");
+    assert.equal(evidenceStatus("Not reported by API", false, false), "Unknown");
+  });
 });

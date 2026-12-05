@@ -1,4 +1,5 @@
 import pytest
+import requests
 from sqlalchemy import select
 
 from app.core.config import settings
@@ -53,3 +54,48 @@ def test_disabled_never_fetches(monkeypatch):
     assert "CROWDSTRIKE" not in [s.name for s in build_sources("ALL")]
     with pytest.raises(SourceUnavailableError):
         FalconSource().fetch()
+
+
+def test_transient_falcon_transport_errors_retry_before_failing(monkeypatch):
+    from src.sync import inventory_http
+
+    attempts = {"count": 0}
+    response = requests.Response()
+    response.status_code = 200
+    response._content_consumed = True
+    response.iter_content = lambda _size: [b'{"resources": []}']
+
+    class Session:
+        def request(self, *_args, **_kwargs):
+            attempts["count"] += 1
+            if attempts["count"] < 3:
+                raise requests.ConnectionError("temporary")
+            return response
+
+    monkeypatch.setattr(inventory_http, "_retry_delay", lambda _attempt, _response=None: None)
+    result = inventory_http.request_json(
+        Session(), "GET", "https://api.us-2.crowdstrike.com/devices",
+    )
+    assert result == {"resources": []}
+    assert attempts["count"] == 3
+
+
+def test_falcon_authentication_failures_are_not_retried(monkeypatch):
+    from src.sync import inventory_http
+
+    response = requests.Response()
+    response.status_code = 401
+    response._content_consumed = True
+
+    class Session:
+        def request(self, *_args, **_kwargs):
+            attempts["count"] += 1
+            return response
+
+    attempts = {"count": 0}
+    monkeypatch.setattr(inventory_http, "_retry_delay", lambda _attempt, _response=None: None)
+    with pytest.raises(SourceUnavailableError, match="HTTP 401"):
+        inventory_http.request_json(
+            Session(), "GET", "https://api.us-2.crowdstrike.com/devices",
+        )
+    assert attempts["count"] == 1

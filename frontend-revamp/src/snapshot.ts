@@ -1,5 +1,6 @@
-export function isReconciliationLanding(hash: string, explicit = false): boolean {
-  return explicit || hash === "#dex-reconciliation";
+export function isReconciliationLanding(hash: string, explicit = false, pathname = ""): boolean {
+  const cleanPath = pathname.replace(/\/+$/, "");
+  return explicit || hash === "#dex-reconciliation" || cleanPath === "/dex-reconciliation";
 }
 
 export function visibleSnapshotErrors(errors: string[], endpointFocused: boolean): string[] {
