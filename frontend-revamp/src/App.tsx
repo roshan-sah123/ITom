@@ -20,6 +20,8 @@ import { AssetsAnalytics } from "./AssetsAnalytics";
 import { VendorManagement } from "./VendorManagement";
 import { KnowledgeCentre } from "./KnowledgeCentre";
 import { ModuleAccess } from "./ModuleAccess";
+import { PhaseOnePanel } from "./PhaseOnePanel";
+import { isReconciliationLanding, visibleSnapshotErrors } from "./snapshot";
 
 const iconPaths: Record<IconName, React.ReactNode> = {
   search: (
@@ -476,20 +478,29 @@ function LocationMatches({ report, loading }: { report?: Snapshot["locationMatch
   );
 }
 
-function App({ user = null, onSignOut }: { user?: PortalUser | null; onSignOut?: () => void } = {}) {
-  const [activeNav, setActiveNav] = useState("Home Page");
+function App({ user = null, onSignOut, reconciliationLanding = false }: { user?: PortalUser | null; onSignOut?: () => void; reconciliationLanding?: boolean } = {}) {
+  const dexLanding = isReconciliationLanding(window.location.hash, reconciliationLanding);
+  const [activeNav, setActiveNav] = useState(dexLanding ? "Digital Workspace" : "Home Page");
+  const pilotWorkspace = activeNav === "Digital Workspace" && dexLanding;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
+    const syncHashWorkspace = () => {
+      if (window.location.hash === "#dex-reconciliation") setActiveNav("Digital Workspace");
+    };
     const refreshVisibleSnapshot = () => {
       if (!document.hidden) setRevision((value) => value + 1);
     };
+    syncHashWorkspace();
+    window.addEventListener("hashchange", syncHashWorkspace);
     const timer = window.setInterval(refreshVisibleSnapshot, 600_000);
     return () => {
+      window.removeEventListener("hashchange", syncHashWorkspace);
       window.clearInterval(timer);
     };
   }, []);
   const { snapshot, pending, errors } = usePortalSnapshot(revision);
+  const visibleErrors = visibleSnapshotErrors(errors, pilotWorkspace);
   const loading = pending.includes("freshness");
   const sourceLoading = (key: string) => pending.includes(key);
   const sourceDescription = (source: "INTUNE" | "SOLARWINDS") => {
@@ -702,9 +713,9 @@ function App({ user = null, onSignOut }: { user?: PortalUser | null; onSignOut?:
       </nav>
 
       <main aria-busy={loading} className={activeNav === "Operations Analytics" && !showSync ? "operations-analytics" : undefined}>
-        {errors.length > 0 && (
+        {visibleErrors.length > 0 && (
           <div className="data-notice" role="alert">
-            Some data reads are unavailable: {errors.join(", ")}.{" "}
+            Some data reads are unavailable: {visibleErrors.join(", ")}.{" "}
             <button
               className="text-button"
               disabled={loading}
@@ -840,7 +851,13 @@ function App({ user = null, onSignOut }: { user?: PortalUser | null; onSignOut?:
           <ModuleAccess><KnowledgeCentre /></ModuleAccess>
         ) : (
           <>
-          <WorkspacePage
+          {pilotWorkspace ? <>
+            <PhaseOnePanel automatedOnly />
+            <InventoryPanel config={workspaceConfigs[activeNav]} revision={revision} globalSearch={globalQuery}
+              groupId={groupId} initialStatus={initialStatus} initialHealth={initialHealth}
+              groupName={locations.find(location => location.id === groupId)?.name}
+              locations={snapshot.locations?.items ?? []} />
+          </> : <WorkspacePage
             key={activeNav}
             config={workspaceConfigs[activeNav]}
             snapshot={snapshot}
@@ -860,7 +877,7 @@ function App({ user = null, onSignOut }: { user?: PortalUser | null; onSignOut?:
             sourceGroups={locations}
             locationMatchesLoading={sourceLoading("locationMatches")}
             onClearSearch={() => setGlobalQuery("")}
-          />
+          />}
           </>
         )}
       </main>
