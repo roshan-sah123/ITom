@@ -15,15 +15,19 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Set source credentials in `.env` before expecting live ingestion. For API-only work, set `SCHEDULER_ENABLED=false` to prevent periodic source calls. Configure `DATABASE_URL` for PostgreSQL or a local SQLite database, then run:
+For isolated development, set `SCHEDULER_ENABLED=false` and
+`SYNC_EXECUTION_ENABLED=false`, and configure separate non-production
+`DATABASE_URL` and `DATABASE_URL_2` databases. Apply both migration chains as
+described in [onboarding](docs/ONBOARDING.md). Live ingestion requires source
+credentials and explicit operator action. Choose a free port; for example:
 
 ```powershell
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8080
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8082
 ```
 
-The API documentation is at [http://127.0.0.1:8080/docs](http://127.0.0.1:8080/docs). Check liveness at `/healthz`, database readiness at `/ready`, and source freshness at `/api/v1/system/freshness`.
+The API documentation is at [http://127.0.0.1:8082/docs](http://127.0.0.1:8082/docs). Check liveness at `/healthz`, database readiness at `/ready` and `/ready/modules`, and source freshness at `/api/v1/system/freshness`.
 
-Open `http://127.0.0.1:8080/` for the portal. FastAPI serves `frontend/` and the API on the same origin; a separate static server is unnecessary. Apply `alembic upgrade head` before expecting `/ready` to report migration readiness.
+Open `http://127.0.0.1:8082/` for the portal. FastAPI serves `frontend/` and the API on the same origin; a separate static server is unnecessary. Avoid using the production port 8080 for development.
 
 The portal uses the supplied Figma React design, connected to the existing API. All UI work belongs in `frontend-revamp/`. To edit it, run `npm ci`, `npm test`, and `npm run build` there; the build updates the static files in `frontend/`. Node.js is needed only for frontend development and builds, not to serve the deployed portal. The retired UI is preserved locally in `not-in-use/legacy-frontend/`, ignored by Git and excluded from the web server and Docker builds. See [frontend integration](docs/FRONTEND_REVAMP.md).
 
@@ -72,7 +76,7 @@ flowchart LR
 
 | Purpose | Command |
 | --- | --- |
-| Start API | `python -m uvicorn app.main:app --host 127.0.0.1 --port 8080` |
+| Start isolated API | `python -m uvicorn app.main:app --host 127.0.0.1 --port 8082` |
 | Install test dependencies | `python -m pip install -r requirements-test.txt` |
 | Run offline test suite | `python -m pytest tests/ -q -ra` |
 | Apply migrations | `alembic upgrade head` |
@@ -87,13 +91,14 @@ Use the commands above according to the configured environment. Live connectivit
 
 | Path | Purpose |
 | --- | --- |
-| `frontend/` | Current browser application and static assets |
+| `frontend/` | Built browser application and static deployment assets |
 | `frontend-revamp/` | Editable React frontend, build configuration, and data mapping tests |
 | `app/api/v1/endpoints/` | Versioned HTTP routes |
-| `app/services/` | Sync orchestration and application logic |
+| `app/services/` | Application and sync orchestration |
 | `app/repositories/` | Database reads and aggregates |
 | `app/models/`, `app/schemas/` | Persistence models and API serialization |
-| `src/sync/` | Intune Graph and SolarWinds clients |
+| `app/workers/` | Scheduler and periodic sync entry point |
+| `src/sync/` | Intune Graph, SolarWinds SWIS, and source adapter clients |
 | `alembic/` | Database migrations |
 | `scripts/` | Operations, local startup, and connectivity utilities |
 | `tests/` | Unit and integration checks |

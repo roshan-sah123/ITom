@@ -324,6 +324,7 @@ def test_errors_empty_recovery_and_unsupported_workspaces(revamp_portal_url, bro
     expect(page.locator('tbody tr')).to_have_count(3)
     page.get_by_role('searchbox', name='Search Managed endpoint inventory').fill('absent-device')
     expect(page.locator('.empty-state')).to_contain_text('No records match')
+    expect(page.get_by_role('button', name='Clear search and filters')).to_be_visible()
     page.get_by_role('button', name='Knowledge Center', exact=True).click()
     expect(page.get_by_role('heading', name='Knowledge workspace', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='Add content')).to_be_visible()
@@ -333,6 +334,22 @@ def test_errors_empty_recovery_and_unsupported_workspaces(revamp_portal_url, bro
     expect(page.locator('a[href*="techadmin"]')).to_have_count(0)
     expect(page.get_by_role('heading', name='Source synchronization history')).to_be_visible()
     expect(page.locator('tbody tr')).to_have_count(2)
+    page.close()
+
+
+def test_reconciliation_and_endpoint_inventory_are_separate_tabs(revamp_portal_url, browser_context):
+    page = browser_context.new_page()
+    page.goto(f'{revamp_portal_url}dex-reconciliation')
+    reconciliation = page.get_by_role('tab', name='Reconciliation', exact=True)
+    inventory = page.get_by_role('tab', name='Endpoint inventory', exact=True)
+    expect(reconciliation).to_have_attribute('aria-selected', 'true')
+    expect(page.get_by_role('note')).to_contain_text('Freshness warning')
+    expect(page.get_by_role('heading', name='Endpoint tool reconciliation', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='Managed endpoint inventory', exact=True)).not_to_be_visible()
+    inventory.click()
+    expect(inventory).to_have_attribute('aria-selected', 'true')
+    expect(page.get_by_role('heading', name='Endpoint tool reconciliation', exact=True)).not_to_be_visible()
+    expect(page.get_by_role('heading', name='Managed endpoint inventory', exact=True)).to_be_visible()
     page.close()
 
 

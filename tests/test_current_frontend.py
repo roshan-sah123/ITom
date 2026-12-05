@@ -30,6 +30,17 @@ def test_current_built_portal_and_every_entry_asset_are_served(api_environment):
             assert client.get(path).status_code == 200, path
 
 
+def test_dex_reconciliation_has_a_clean_canonical_path(api_environment):
+    with TestClient(api_environment, follow_redirects=False) as client:
+        page = client.get('/dex-reconciliation')
+        assert page.status_code == 200
+        assert 'Coforge ITOM Operations Portal' in page.text
+
+        trailing = client.get('/dex-reconciliation/')
+        assert trailing.status_code == 308
+        assert trailing.headers['location'] == '/dex-reconciliation'
+
+
 @pytest.mark.parametrize('path', [
     '/legacy.html', '/cmdb_explorer.html', '/infrastructure_analytics.html',
     '/js/app.js', '/js/api.js', '/css/style.css',

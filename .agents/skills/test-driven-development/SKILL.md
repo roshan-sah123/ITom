@@ -42,3 +42,9 @@ Write a failing test before writing the code that makes it pass. For bug fixes, 
 1. Improve code readability, modularity, and adherence to design patterns.
 2. Remove duplication while keeping tests green.
 3. Verify regression test coverage across related modules.
+
+## ITOM Risk Checks
+
+- Use isolated databases and mocked upstreams. Cover source failure, partial or duplicate snapshots, repeated sync, and retirement boundaries when ingestion changes.
+- For API changes, test authorization denial, malformed inputs, safe error responses, and contract compatibility. For UI workflows, include keyboard and accessibility checks as well as loading, stale, and unavailable states.
+- Run focused tests first, then relevant integration, migration, and browser checks for the affected risk. Report skipped checks and do not infer production readiness from a passing unit test.

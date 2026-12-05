@@ -111,12 +111,14 @@ def validated_snapshot(raw, normalizer):
         if not isinstance(row, dict):
             raise SourceUnavailableError("Malformed source row")
         item = normalizer(row)
-        if not item or not item.get("external_id"):
+        identity = item.get("external_id") if isinstance(item, dict) else None
+        if not isinstance(identity, str) or not identity.strip():
             raise SourceUnavailableError("Source record lacks a valid identifier")
-        if item["external_id"] in seen:
+        identity = identity.strip()
+        if identity in seen:
             raise SourceUnavailableError("Duplicate source identifier")
-        seen.add(item["external_id"])
-        items.append(item)
+        seen.add(identity)
+        items.append({**item, "external_id": identity})
     return items
 
 
@@ -241,8 +243,9 @@ def normalize_intune_device(dev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def normalize_solarwinds_node(node: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Map an Orion.Nodes row into a CI dictionary, preserving every status."""
     node_id = node.get("NodeID")
-    if node_id is None:
+    if isinstance(node_id, bool) or not isinstance(node_id, (int, str)) or not str(node_id).strip():
         return None
+    node_id = str(node_id).strip()
 
     raw_status = node.get("Status")
     status_code = raw_status if isinstance(raw_status, int) and not isinstance(raw_status, bool) else 0
@@ -481,16 +484,36 @@ def build_sources(source_system: str = "ALL", offline: bool = False) -> List[Tel
         offline: When True, use local fixtures instead of live APIs.
     """
     scope = (source_system or "ALL").upper()
+    from app.core.config import settings
     if scope == "ALL":
-        from app.core.config import settings
-
         wanted = ["INTUNE", "SOLARWINDS"] + (["SPLUNK"] if settings.SPLUNK_ASSETS_ENABLED else [])
+        if settings.IVANTI_ENABLED and not offline:
+            wanted.append("IVANTI")
+        if settings.FALCON_ENABLED and not offline:
+            wanted.append("CROWDSTRIKE")
+        if settings.ZCC_ENABLED and not offline:
+            wanted.append("ZSCALER")
     else:
         wanted = [scope]
 
     sources: List[TelemetrySource] = []
     for name in wanted:
-        if offline:
+        if name == "IVANTI":
+            if not settings.IVANTI_ENABLED or offline:
+                raise ValueError("Ivanti source disabled or not available in fixture mode")
+            from app.services.ivanti_source import IvantiSource
+            sources.append(IvantiSource())
+        elif name == "CROWDSTRIKE":
+            if not settings.FALCON_ENABLED or offline:
+                raise ValueError("Falcon source disabled or not available in fixture mode")
+            from app.services.falcon_source import FalconSource
+            sources.append(FalconSource())
+        elif name == "ZSCALER":
+            if not settings.ZCC_ENABLED or offline:
+                raise ValueError("ZCC source disabled or unavailable in fixture mode")
+            from app.services.zcc_source import ZccSource
+            sources.append(ZccSource())
+        elif offline:
             sources.append(FixtureSource(name))
         elif name == "INTUNE":
             sources.append(IntuneSource())

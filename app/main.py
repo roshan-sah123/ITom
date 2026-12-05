@@ -10,7 +10,8 @@ from typing import AsyncGenerator
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.endpoints import health
@@ -90,6 +91,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
 
 # Microsoft Entra ID session guard for /api/* (inactive unless AUTH_ENABLED).
 app.add_middleware(EntraAuthMiddleware)
@@ -170,6 +172,18 @@ async def root() -> HTMLResponse:
 @app.get(CALLBACK_PATH, include_in_schema=False)
 async def sign_in_callback() -> HTMLResponse:
     """Microsoft returns here after sign-in; the portal shell completes it."""
+    return _portal_shell()
+
+
+@app.get("/dex-reconciliation/", include_in_schema=False)
+async def reconciliation_trailing_slash_redirect() -> RedirectResponse:
+    """Normalize the reconciliation deep link to one canonical path."""
+    return RedirectResponse(url="/dex-reconciliation", status_code=status.HTTP_308_PERMANENT_REDIRECT)
+
+
+@app.get("/dex-reconciliation", include_in_schema=False)
+async def reconciliation_workspace() -> HTMLResponse:
+    """Serve the portal shell for the Digital Workspace reconciliation route."""
     return _portal_shell()
 
 

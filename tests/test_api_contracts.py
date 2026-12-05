@@ -102,6 +102,26 @@ async def test_inventory_pagination_is_bounded(api_client, inventory, route, siz
     assert all(isinstance(row["id"], str) and row["last_sync_time"].endswith("+00:00") for row in data["items"])
 
 
+async def test_dex_reconciliation_reads_complete_compact_source_pages(api_client, inventory):
+    response = await api_client.get(
+        "/api/v1/cmdb/reconciliation",
+        params={"source_system": "INTUNE", "page_size": 5000},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 2
+    assert data["page_size"] == 5000
+    assert [item["source_id"] for item in data["items"]]
+    assert all(set(item) == {
+        "source_system", "source_id", "name", "operating_system",
+        "serial_number", "status", "attributes",
+    } for item in data["items"])
+    assert (await api_client.get(
+        "/api/v1/cmdb/reconciliation",
+        params={"source_system": "SOLARWINDS", "page_size": 5000},
+    )).status_code == 422
+
+
 @pytest.mark.parametrize("route", LIST_ROUTES)
 @pytest.mark.parametrize("params", [{"page": 0}, {"page": -1}, {"page_size": 0}, {"page_size": 15}, {"page_size": 101}, {"page_size": "foo"}])
 async def test_invalid_inventory_pagination_rejected(api_client, route, params):
@@ -231,6 +251,15 @@ async def test_manual_sync_rejects_unknown_scope(api_client, monkeypatch):
     task = AsyncMock()
     monkeypatch.setattr(sync_routes, "run_manual_sync", task)
     assert (await api_client.post("/api/v1/sync/trigger", params={"source_system": "OTHER"})).status_code == 422
+    task.assert_not_awaited()
+
+
+async def test_manual_sync_rejected_when_execution_disabled(api_client, monkeypatch):
+    monkeypatch.setattr(sync_routes.settings, "SYNC_EXECUTION_ENABLED", False, raising=False)
+    task = AsyncMock()
+    monkeypatch.setattr(sync_routes, "run_manual_sync", task)
+    response = await api_client.post("/api/v1/sync/trigger", params={"source_system": "INTUNE"})
+    assert response.status_code == 503
     task.assert_not_awaited()
 
 

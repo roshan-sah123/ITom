@@ -30,6 +30,11 @@ SORTABLE_CI_COLUMNS = {
     "name", "source_system", "ci_type", "status", "health_tier", "vendor",
     "location", "last_sync_time", "updated_at",
 }
+RECONCILIATION_ATTRIBUTE_KEYS = (
+    "agent_version", "last_seen", "last_sync_date_time", "user_principal_name",
+    "raw_compliance_state", "host_status", "registered_user",
+    "registration_state", "tunnel_version", "discovery_type", "last_login_user",
+)
 
 
 class InventoryUnavailableError(RuntimeError):
@@ -217,6 +222,40 @@ class CIRepository(BaseRepository[ConfigurationItem]):
 
         except SQLAlchemyError as exc:
             logger.exception("Inventory datastore query failed")
+            raise InventoryUnavailableError("Inventory datastore unavailable") from exc
+
+    async def get_reconciliation_snapshot(
+        self, source_system: str, page: int, page_size: int,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Return a compact active source snapshot for endpoint reconciliation."""
+        if self.session is None:
+            return [], 0
+        filters = (
+            ConfigurationItem.source_system == source_system,
+            ConfigurationItem.is_active.is_(True),
+        )
+        count_stmt = select(func.count()).select_from(ConfigurationItem).where(*filters)
+        columns = [
+            ConfigurationItem.source_system,
+            ConfigurationItem.source_id,
+            ConfigurationItem.name,
+            ConfigurationItem.operating_system,
+            ConfigurationItem.serial_number,
+            ConfigurationItem.status,
+        ]
+        columns.extend(
+            ConfigurationItem.attributes[key].as_string().label(key)
+            for key in RECONCILIATION_ATTRIBUTE_KEYS
+        )
+        stmt = select(*columns).where(*filters).order_by(ConfigurationItem.source_id).offset(
+            max(0, (page - 1) * page_size)
+        ).limit(page_size)
+        try:
+            total = int((await self.session.execute(count_stmt)).scalar_one())
+            rows = (await self.session.execute(stmt)).mappings().all()
+            return [dict(row) for row in rows], total
+        except SQLAlchemyError as exc:
+            logger.exception("Reconciliation inventory query failed")
             raise InventoryUnavailableError("Inventory datastore unavailable") from exc
 
     async def get_location_names(self, location_ids: set[str]) -> Dict[str, str]:

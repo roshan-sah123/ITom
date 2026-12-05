@@ -1,0 +1,9 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+norecursedirs = ["not-in-use", ".*", "build", "dist", "venv", "node_modules"]
+asyncio_mode = "auto"
+addopts = "--strict-markers"
+markers = [
+  "browser: optional isolated browser journeys (enable with --run-browser)",
+]

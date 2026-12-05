@@ -65,6 +65,19 @@ class Settings(BaseSettings):
     AZURE_CLIENT_SECRET: Optional[str] = None
     AZURE_SECRET_ID: Optional[str] = None
 
+    IVANTI_ENABLED: bool = False
+    FALCON_ENABLED: bool = False
+    ZCC_ENABLED: bool = False
+    ZCC_VANITY_DOMAIN: Optional[str] = None
+    ZCC_CLIENT_ID: Optional[str] = None
+    ZCC_CLIENT_SECRET: Optional[str] = Field(default=None, repr=False)
+    FALCON_CLIENT_ID: Optional[str] = None
+    FALCON_CLIENT_SECRET: Optional[str] = Field(default=None, repr=False)
+    IVANTI_HOST: Optional[str] = None
+    IVANTI_TENANT_ID: Optional[str] = None
+    IVANTI_CLIENT_ID: Optional[str] = None
+    IVANTI_CLIENT_SECRET: Optional[str] = Field(default=None, repr=False)
+
     # SolarWinds Orion SWIS API Configuration
     SOLARWINDS_HOST: Optional[str] = None
     SOLARWINDS_PORT: int = 17774
@@ -87,6 +100,7 @@ class Settings(BaseSettings):
 
     # Sync Engine & Schedulers
     SYNC_INTERVAL_SECONDS: int = 600
+    SYNC_EXECUTION_ENABLED: bool = True
     # Keep periodic ingestion enabled by default for the deployed VM. Set this
     # false only for local API development or read-only endpoint verification.
     SCHEDULER_ENABLED: bool = True

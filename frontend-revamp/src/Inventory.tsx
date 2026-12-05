@@ -54,7 +54,9 @@ export function InventoryPanel({
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [selected, setSelected] = useState<CI | null>(null);
+  const [retainedDataAfterFailure, setRetainedDataAfterFailure] = useState(false);
   const requestId = useRef(0);
+  const lastRequest = useRef("");
   useEffect(() => {
     setSearch(globalSearch);
     setPage(1);
@@ -92,18 +94,28 @@ export function InventoryPanel({
     const id = ++requestId.current;
     setLoading(true);
     setError("");
-    setData(null);
+    const requestKey = `${endpoint}?${query}`;
+    if (requestKey !== lastRequest.current) {
+      setData(null);
+      setRetainedDataAfterFailure(false);
+    }
+    lastRequest.current = requestKey;
     const timer = setTimeout(() => {
       void getJson<Inventory | { data: Inventory }>(
         `${endpoint}?${query}`,
         controller.signal,
       )
         .then((result) => {
-          if (id === requestId.current && !controller.signal.aborted)
+          if (id === requestId.current && !controller.signal.aborted) {
             setData("data" in result ? result.data : result);
+            setRetainedDataAfterFailure(false);
+          }
         })
         .catch((err) => {
-          if (!controller.signal.aborted) setError(String(err.message));
+          if (!controller.signal.aborted) {
+            setError(String(err.message));
+            setRetainedDataAfterFailure(true);
+          }
         })
         .finally(() => {
           if (!controller.signal.aborted) setLoading(false);
@@ -371,7 +383,9 @@ export function InventoryPanel({
         )}
         {error && (
           <div className="empty-state" role="alert">
-            {error}{" "}
+            {data && retainedDataAfterFailure
+              ? `${error} Showing previously loaded inventory; current freshness is not verified.`
+              : error}{" "}
             <button
               className="text-button"
               onClick={() => setRetry((value) => value + 1)}
@@ -381,13 +395,19 @@ export function InventoryPanel({
           </div>
         )}
         {!loading && !error && data?.items.length === 0 && (
-          <div className="empty-state">No records match these filters.</div>
+          <div className="empty-state empty-state--actionable">
+            <strong>No records match these filters.</strong>
+            <span>Clear the current search and filters to return to the full managed endpoint inventory.</span>
+            <button className="button button--secondary" type="button" onClick={clearFilters}>
+              Clear search and filters
+            </button>
+          </div>
         )}
       </div>
       <div className="table-footer">
         <span>
           {data
-            ? `Showing ${data.items.length} of ${data.total.toLocaleString("en-US")} records`
+            ? `${retainedDataAfterFailure ? "Previously loaded: " : ""}Showing ${data.items.length} of ${data.total.toLocaleString("en-US")} records`
             : "Inventory unavailable until read completes"}
         </span>
         <div className="pagination">

@@ -1,6 +1,6 @@
 ---
 name: backend-engineering
-description: Change the ITOM FastAPI backend, repositories, source adapters, and scheduler while preserving source integrity and local deployment boundaries.
+description: Change or review ITOM FastAPI modules, source adapters, security, and deployment while preserving source integrity and isolation.
 ---
 
 # ITOM backend engineering
@@ -24,6 +24,8 @@ description: Change the ITOM FastAPI backend, repositories, source adapters, and
 - Bind local deployments to loopback. Shared access requires an authenticated gateway with inventory/export access control and operator authorization for sync. CORS and a configured secret key do not provide sign-in.
 - Require explicit deployment credentials; never add fallback database passwords or print `.env` values.
 - Return safe error summaries and run IDs. Keep raw exception messages, stack traces, and diagnostic context in restricted backend storage/logs, including for previously stored failures.
+- Review API changes for object- and function-level authorization, resource limits, unsafe upstream data, and SSRF using the [OWASP API Security Top 10](https://api-security.owasp.org/editions/2023/en/0x11-t10/). Do not assume existing authentication protects a route; verify it and test denial paths.
+- Minimize log and trace attributes: exclude credentials, tokens, personal data and raw source payloads by default. Review access, retention and redaction before enabling external telemetry; do not assume OpenTelemetry is deployed. See [OpenTelemetry data guidance](https://opentelemetry.io/docs/security/handling-sensitive-data/).
 
 ## Verification
 

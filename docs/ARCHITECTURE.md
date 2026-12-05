@@ -78,6 +78,8 @@ Summary values are computed from the database. An unavailable dataset can return
 
 The normal scheduler fetches live source data directly. `FixtureSource` is an explicit offline/test adapter, not the default ingestion path or an automatic outage fallback.
 
+The connector boundary rejects missing and duplicate canonical identities before a snapshot can authorize retirement. `SYNC_EXECUTION_ENABLED=false` blocks both manual and service-level sync; `SCHEDULER_ENABLED=false` separately disables scheduling. See [the execution ledger](PLATFORM_EXECUTION_LEDGER.md) for the isolated 8081 environment and release gates.
+
 ## Database
 
 CMDB means Configuration Management Database. A configuration item (CI) is a tracked asset such as a laptop, server, or switch.
@@ -90,20 +92,22 @@ CMDB means Configuration Management Database. A configuration item (CI) is a tra
 | `sync_runs` | Per-source outcomes, timestamps, duration, and record counts |
 | `sync_error_logs` | Sync failure details |
 
-PostgreSQL 16 is the production telemetry database selected by `DATABASE_URL`.
+The telemetry database is selected by `DATABASE_URL`, with PostgreSQL and SQLite supported.
 SQLAlchemy provides asynchronous sessions and queries. The existing migration
 chain in `alembic/` and primary sessions remain responsible for telemetry,
 locations, ingestion and history. Non-production startup can create missing
 primary telemetry tables; production schema changes require migrations.
 SQLite remains supported for explicitly configured local/test telemetry.
 
-Vendor Management, Knowledge Centre and workbook Assets always use independent
-server-side SQLite sessions selected by `DATABASE_URL_2` (default
+Vendor Management, Knowledge Centre and workbook Assets use a separate engine
+and session factory selected by `DATABASE_URL_2` (default
 `sqlite+aiosqlite:///./data/modules.db`). Their five tables and separate
 `module_alembic_version` are initialized with
-`alembic -c alembic-modules.ini upgrade head`. Module migrations reuse frozen
-historical schemas but never connect to primary telemetry. There is no fallback
-or automatic copy of old data. `/ready` checks primary readiness;
+`alembic -c alembic-modules.ini upgrade head`. The configured backend may be
+SQLite or PostgreSQL. Separate session factories do not guarantee separate
+databases: the URLs determine the actual targets. Use separate databases when
+initializing the two migration chains, which contain overlapping historical
+module tables. There is no fallback or automatic copy of old data. `/ready` checks primary readiness;
 `/ready/modules` checks module schema/write readiness. See
 [deployment](DEPLOYMENT.md#separate-module-database) for persistence and cutover.
 
@@ -114,7 +118,7 @@ History is change-oriented; it is not a complete sample of every performance mea
 | Mode | Frontend | Backend | Persistence |
 | --- | --- | --- | --- |
 | Docker Compose | NGINX serves `frontend/`, normally exposed on port 8080 | Internal FastAPI port 8000; NGINX forwards `/api/` | PostgreSQL telemetry + persistent module SQLite volume |
-| Local supervisor | FastAPI serves `frontend/` on port 8080 | Same Uvicorn listener serves the API | Configured telemetry database + separate module SQLite file |
+| Local supervisor | FastAPI serves `frontend/` on port 8080 | Same Uvicorn listener serves the API | Telemetry and module databases selected by runtime configuration |
 
 See `docker-compose.yml`, `nginx.conf`, and `scripts/local_itom_supervisor.py` for the actual wiring. Credentials and source connectivity are required for live extraction; the diagram does not imply that a running API has successfully synchronized.
 

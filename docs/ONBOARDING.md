@@ -1,6 +1,6 @@
 # Developer onboarding
 
-The application is FastAPI with async SQLAlchemy persistence and a zero-build frontend. Start with [README](../README.md), [architecture](ARCHITECTURE.md), [data flow](DATA_FLOW.md) and [API contracts](API_CONTRACTS.md).
+The application uses FastAPI, async SQLAlchemy, and a React/TypeScript frontend. Start with [README](../README.md), [architecture](ARCHITECTURE.md), [data flow](DATA_FLOW.md) and [API contracts](API_CONTRACTS.md).
 
 ## Set up a local checkout
 
@@ -13,17 +13,23 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-For API development, set `SCHEDULER_ENABLED=false` in `.env`. Configure telemetry
-`DATABASE_URL` and independent module `DATABASE_URL_2` (default
-`sqlite+aiosqlite:///./data/modules.db`), and apply both migration chains:
+For API development, set `SCHEDULER_ENABLED=false` and
+`SYNC_EXECUTION_ENABLED=false` in `.env` to prevent scheduled and manual live
+sync. Configure isolated telemetry `DATABASE_URL` and module `DATABASE_URL_2`
+(default `sqlite+aiosqlite:///./data/modules.db`). Use separate databases for
+the two migration chains. Do not point development at production databases.
+Apply the migrations and choose an unused local port:
 
 ```powershell
 alembic upgrade head
 alembic -c alembic-modules.ini upgrade head
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8080
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8082
 ```
 
-Open `http://localhost:8080/`. The same listener serves `frontend/` and `/api/v1`. No Node build is required. The Windows supervisor is described in [deployment](DEPLOYMENT.md).
+Open `http://localhost:8082/`. The same listener serves built assets from
+`frontend/` and `/api/v1`. Node is required to change and build the React UI in
+`frontend-revamp/`, but not to serve an existing build. The Windows supervisor
+is described in [deployment](DEPLOYMENT.md).
 Check `/ready` for telemetry and `/ready/modules` for the three module workspaces.
 
 ## Where to work

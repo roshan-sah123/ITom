@@ -1,6 +1,6 @@
 ---
 name: itom-telemetry-sync
-description: Verify and operate ITOM Microsoft Graph and SolarWinds SWIS ingestion into its configured SQLite or PostgreSQL CMDB.
+description: Design, verify, and operate ITOM Microsoft Graph and read-only SolarWinds SWIS connectors and ingestion into the configured CMDB.
 ---
 
 # ITOM Telemetry Sync
@@ -11,7 +11,8 @@ description: Verify and operate ITOM Microsoft Graph and SolarWinds SWIS ingesti
 - `app.services.sync_service.SyncService` normalizes and persists records into the database selected by `DATABASE_URL`.
 - The active portal and versioned APIs read the database-backed repositories and summaries.
 - When `SCHEDULER_ENABLED=True`, the FastAPI process runs APScheduler at `SYNC_INTERVAL_SECONDS` (default 600 seconds). Sync runs only while the app process is running.
-- SQLite is the local VM default. PostgreSQL is used only when `DATABASE_URL` explicitly configures it.
+- Set `SYNC_EXECUTION_ENABLED=false` as well as `SCHEDULER_ENABLED=false` for an experimental API; the first blocks manual and service-level sync.
+- SQLite is the application default; the actual runtime may use PostgreSQL. Verify the configured and active engines instead of assuming either.
 - GitHub Actions runs code checks only. Live telemetry sync belongs to the configured ITOM runtime, not an ephemeral GitHub-hosted runner.
 
 ## Safe operational checks
@@ -23,6 +24,8 @@ description: Verify and operate ITOM Microsoft Graph and SolarWinds SWIS ingesti
 5. Compare extracted, normalized, rejected, persisted, and active-row counts. A failed or partial run must not advance freshness or retire source records.
 6. Never print `.env` values in logs or reports. Keep secret-bearing environment files out of Git.
 7. Never expose `data/` snapshots or databases through static hosting. Sync API errors omit private diagnostics; investigate using the run ID and restricted backend records/logs. Shared access requires authentication at the deployment boundary.
+8. For connector changes, test throttling, timeouts, pagination, duplicate identities, partial snapshots, and repeat runs with mocked upstreams. Bound any retries and respect source rate limits without converting incomplete results into success.
+9. Keep source freshness and last attempt separate from process health. When adding observability, record minimal aggregate outcomes and durations; do not emit secrets or device/user identifiers by default.
 
 ## Legacy artifacts
 

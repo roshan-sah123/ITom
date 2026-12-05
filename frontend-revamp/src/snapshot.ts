@@ -1,3 +1,14 @@
+export function isReconciliationLanding(hash: string, explicit = false, pathname = ""): boolean {
+  const cleanPath = pathname.replace(/\/+$/, "");
+  return explicit || hash === "#dex-reconciliation" || cleanPath === "/dex-reconciliation";
+}
+
+export function visibleSnapshotErrors(errors: string[], endpointFocused: boolean): string[] {
+  return endpointFocused
+    ? errors.filter((key) => key !== "solarwinds" && key !== "groups")
+    : errors;
+}
+
 export async function loadSnapshotRoutes(
   routes: Record<string, string>,
   fetchRoute: (route: string) => Promise<unknown>,
