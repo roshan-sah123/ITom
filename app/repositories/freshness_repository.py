@@ -38,6 +38,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.sync import SyncRun
+from app.core.config import settings
 
 logger = logging.getLogger("itom.freshness")
 
@@ -110,6 +111,12 @@ class FreshnessRepository:
         source, because that is what an all-domain sync actually refreshed.
         """
         results: Dict[str, Optional[datetime]] = {src: None for src in TRACKED_SOURCES}
+        if settings.IVANTI_ENABLED:
+            results["IVANTI"] = None
+        if settings.FALCON_ENABLED:
+            results["CROWDSTRIKE"] = None
+        if settings.ZCC_ENABLED:
+            results["ZSCALER"] = None
         if self.session is None:
             return results
 
@@ -130,6 +137,12 @@ class FreshnessRepository:
                 by_source[str(source).upper()] = _as_utc(completed)
 
         all_domains = by_source.get("ALL")
+        if settings.IVANTI_ENABLED:
+            results["IVANTI"] = by_source.get("IVANTI")
+        if settings.FALCON_ENABLED:
+            results["CROWDSTRIKE"] = by_source.get("CROWDSTRIKE")
+        if settings.ZCC_ENABLED:
+            results["ZSCALER"] = by_source.get("ZSCALER")
         for src in TRACKED_SOURCES:
             candidates = [t for t in (by_source.get(src), all_domains) if t is not None]
             results[src] = max(candidates) if candidates else None
@@ -157,7 +170,7 @@ class FreshnessRepository:
         if self.session is not None:
             attempts = (await self.session.execute(
                 select(SyncRun.source_system, SyncRun.status, SyncRun.started_at)
-                .where(SyncRun.source_system.in_(TRACKED_SOURCES))
+                .where(SyncRun.source_system.in_(list(sources)))
                 .order_by(SyncRun.started_at.desc(), SyncRun.id.desc())
             )).all()
             seen = set()

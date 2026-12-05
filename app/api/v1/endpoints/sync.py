@@ -48,9 +48,14 @@ async def get_sync_status(
     latest_sw = await sync_repo.get_latest_sync_run(source_system="SOLARWINDS")
     latest_intune = await sync_repo.get_latest_sync_run(source_system="INTUNE")
     latest_splunk = await sync_repo.get_latest_sync_run(source_system="SPLUNK") if settings.SPLUNK_ASSETS_ENABLED else None
+    latest_ivanti = await sync_repo.get_latest_sync_run(source_system="IVANTI") if settings.IVANTI_ENABLED else None
+    latest_falcon = await sync_repo.get_latest_sync_run(source_system="CROWDSTRIKE") if settings.FALCON_ENABLED else None
+    latest_zcc = await sync_repo.get_latest_sync_run(source_system="ZSCALER") if settings.ZCC_ENABLED else None
     now = datetime.now(timezone.utc)
 
-    completed_runs = [r for r in (latest_sw, latest_intune, latest_splunk) if r and r.completed_at]
+    tracked = {"SOLARWINDS": latest_sw, "INTUNE": latest_intune, "SPLUNK": latest_splunk,
+               "IVANTI": latest_ivanti, "CROWDSTRIKE": latest_falcon, "ZSCALER": latest_zcc}
+    completed_runs = [r for r in tracked.values() if r and r.completed_at]
     last_run = max(completed_runs, key=lambda r: r.completed_at.replace(tzinfo=timezone.utc)) if completed_runs else None
     last_sync_time = last_run.completed_at if last_run and last_run.completed_at else None
 
@@ -63,8 +68,7 @@ async def get_sync_status(
         if last_sync_time.tzinfo is None:
             last_sync_time = last_sync_time.replace(tzinfo=timezone.utc)
         age_seconds = max(0, int((now - last_sync_time).total_seconds()))
-        _tracked = {"SOLARWINDS": latest_sw, "INTUNE": latest_intune, "SPLUNK": latest_splunk}
-        _seen = {n: r for n, r in _tracked.items() if r is not None}
+        _seen = {n: r for n, r in tracked.items() if r is not None}
         failed_sources = sorted(n for n, r in _seen.items() if r.status == "FAILED")
         healthy_sources = sorted(n for n, r in _seen.items() if r.status == "SUCCESS")
 
@@ -89,6 +93,21 @@ async def get_sync_status(
         "state_reason": state_reason,
         "healthy_sources": healthy_sources,
         "failed_sources": failed_sources,
+        **({"ivanti": {
+            "status": latest_ivanti.status if latest_ivanti else "UNKNOWN",
+            "last_completed": _utc_iso(latest_ivanti.completed_at if latest_ivanti else None),
+            "records_processed": latest_ivanti.records_processed if latest_ivanti else 0,
+        }} if settings.IVANTI_ENABLED else {}),
+        **({"crowdstrike": {
+            "status": latest_falcon.status if latest_falcon else "UNKNOWN",
+            "last_completed": _utc_iso(latest_falcon.completed_at if latest_falcon else None),
+            "records_processed": latest_falcon.records_processed if latest_falcon else 0,
+        }} if settings.FALCON_ENABLED else {}),
+        **({"zscaler": {
+            "status": latest_zcc.status if latest_zcc else "UNKNOWN",
+            "last_completed": _utc_iso(latest_zcc.completed_at if latest_zcc else None),
+            "records_processed": latest_zcc.records_processed if latest_zcc else 0,
+        }} if settings.ZCC_ENABLED else {}),
         "cadence_seconds": settings.SYNC_INTERVAL_SECONDS,
         "age_seconds": age_seconds,
         "last_sync": _utc_iso(last_sync_time),

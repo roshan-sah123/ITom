@@ -16,10 +16,12 @@ const moduleProxy: ProxyOptions = {
   },
 };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: mode === "endpoint-preview" ? "./" : "/",
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: "../frontend",
+    outDir: mode === "endpoint-preview" ? "../frontend/endpoint-pilot" : "../frontend",
+    ...(mode === "endpoint-preview" ? { rollupOptions: { input: "endpoint-preview.html" } } : {}),
     emptyOutDir: false,
     assetsDir: "revamp-assets",
   },
@@ -33,4 +35,4 @@ export default defineConfig({
       "/ready": apiProxy,
     },
   },
-});
+}));

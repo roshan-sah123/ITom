@@ -484,16 +484,36 @@ def build_sources(source_system: str = "ALL", offline: bool = False) -> List[Tel
         offline: When True, use local fixtures instead of live APIs.
     """
     scope = (source_system or "ALL").upper()
+    from app.core.config import settings
     if scope == "ALL":
-        from app.core.config import settings
-
         wanted = ["INTUNE", "SOLARWINDS"] + (["SPLUNK"] if settings.SPLUNK_ASSETS_ENABLED else [])
+        if settings.IVANTI_ENABLED and not offline:
+            wanted.append("IVANTI")
+        if settings.FALCON_ENABLED and not offline:
+            wanted.append("CROWDSTRIKE")
+        if settings.ZCC_ENABLED and not offline:
+            wanted.append("ZSCALER")
     else:
         wanted = [scope]
 
     sources: List[TelemetrySource] = []
     for name in wanted:
-        if offline:
+        if name == "IVANTI":
+            if not settings.IVANTI_ENABLED or offline:
+                raise ValueError("Ivanti source disabled or not available in fixture mode")
+            from app.services.ivanti_source import IvantiSource
+            sources.append(IvantiSource())
+        elif name == "CROWDSTRIKE":
+            if not settings.FALCON_ENABLED or offline:
+                raise ValueError("Falcon source disabled or not available in fixture mode")
+            from app.services.falcon_source import FalconSource
+            sources.append(FalconSource())
+        elif name == "ZSCALER":
+            if not settings.ZCC_ENABLED or offline:
+                raise ValueError("ZCC source disabled or unavailable in fixture mode")
+            from app.services.zcc_source import ZccSource
+            sources.append(ZccSource())
+        elif offline:
             sources.append(FixtureSource(name))
         elif name == "INTUNE":
             sources.append(IntuneSource())
