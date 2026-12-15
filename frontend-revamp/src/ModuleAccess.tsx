@@ -2,12 +2,44 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 
+export function ModuleKeyDialog({ onUnlock, onClose }: { onUnlock: () => void; onClose: () => void }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function unlock() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/v1/modules/access", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }), signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) {
+        const body = await response.json();
+        throw new Error(typeof body.detail === "string" ? body.detail : "Module access could not be opened.");
+      }
+      setKey("");
+      onUnlock();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Module access could not be opened."); }
+    finally { setBusy(false); }
+  }
+  return <WorkspaceDialog title="Open shared modules" busy={busy} onClose={onClose}>
+    <form className="vendor-reviewer" onSubmit={event => { event.preventDefault(); void unlock(); }}>
+      <label>Shared module access key
+        <input type="password" autoComplete="off" required maxLength={256} value={key} onChange={event => setKey(event.target.value)} />
+      </label>
+      {error && <p role="alert" className="data-notice">{error}</p>}
+      <button type="submit" className="button" disabled={busy}>Open modules</button>
+    </form>
+  </WorkspaceDialog>;
+}
+
 export function ModuleAccess({ children }: { children: ReactNode }) {
   const [authorized, setAuthorized] = useState(false);
   const [local, setLocal] = useState(false);
   const [network, setNetwork] = useState(false);
   const [checking, setChecking] = useState(true);
-  const [key, setKey] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -32,22 +64,6 @@ export function ModuleAccess({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [retry]);
 
-  async function unlock() {
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch("/api/v1/modules/access", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key }), signal: AbortSignal.timeout(15000),
-      });
-      const body = await response.json();
-      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Module access could not be opened.");
-      setKey("");
-      setRetry(value => value + 1);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Module access could not be opened."); }
-    finally { setBusy(false); }
-  }
-
   async function lock() {
     setBusy(true);
     try {
@@ -55,7 +71,6 @@ export function ModuleAccess({ children }: { children: ReactNode }) {
       if (!response.ok) throw new Error("Module access could not be locked. Retry.");
       setAuthorized(false);
       setPromptOpen(true);
-      setKey("");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Module access could not be locked."); }
     finally { setBusy(false); }
   }
@@ -76,14 +91,6 @@ export function ModuleAccess({ children }: { children: ReactNode }) {
     <button type="button" className="button button--secondary" onClick={() => setRetry(value => value + 1)}>Retry access check</button>
     {!promptOpen && <button type="button" className="button button--primary" onClick={() => setPromptOpen(true)}>Enter access key</button>}
     {!promptOpen && error && <p role="alert">{error}</p>}
-    {promptOpen && <WorkspaceDialog title="Open shared modules" busy={busy} onClose={() => { setKey(""); setPromptOpen(false); }}>
-      <form className="vendor-reviewer" onSubmit={event => { event.preventDefault(); void unlock(); }}>
-        <label>Shared module access key
-          <input type="password" autoComplete="off" required maxLength={256} value={key} onChange={event => setKey(event.target.value)} />
-        </label>
-        {error && <p role="alert" className="data-notice">{error}</p>}
-        <button type="submit" className="button" disabled={busy}>Open modules</button>
-      </form>
-    </WorkspaceDialog>}
+    {promptOpen && <ModuleKeyDialog onClose={() => setPromptOpen(false)} onUnlock={() => setRetry(value => value + 1)}/>}
   </section>;
 }

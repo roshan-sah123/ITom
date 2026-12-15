@@ -1,6 +1,6 @@
 """CMDB REST API endpoints for Configuration Items, filtering, and topology relationships."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 
@@ -10,6 +10,7 @@ from app.services.ci_service import CIService
 router = APIRouter(prefix="/cmdb", tags=["CMDB Configuration Items"])
 
 ALLOWED_PAGE_SIZES = {10, 25, 50, 100}
+RECONCILIATION_SOURCES = Literal["INTUNE", "CROWDSTRIKE", "IVANTI", "ZSCALER"]
 
 
 @router.get("/summary", status_code=status.HTTP_200_OK)
@@ -75,6 +76,19 @@ async def get_configuration_item_by_id(
             content={"error": "Configuration Item not found", "id": ci_id},
         )
     return ci
+
+
+@router.get("/reconciliation", status_code=status.HTTP_200_OK)
+async def get_reconciliation_snapshot(
+    source_system: RECONCILIATION_SOURCES,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(5000, ge=100, le=10000),
+    ci_service: CIService = Depends(get_ci_service),
+) -> Dict[str, Any]:
+    """Retrieve bounded compact source pages for endpoint reconciliation."""
+    return await ci_service.get_reconciliation_snapshot(
+        source_system, page, page_size,
+    )
 
 
 @router.get("/cis/{ci_id}/history", status_code=status.HTTP_200_OK)

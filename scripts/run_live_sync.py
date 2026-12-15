@@ -115,6 +115,8 @@ async def dry_run(source_name: str) -> int:
             print(f"\n    Reconciliation: status sum {total:,} == record count "
                   f"{len(items):,} -> {'OK' if total == len(items) else 'MISMATCH'}")
 
+            if source.name in {"IVANTI", "CROWDSTRIKE", "ZSCALER"}:
+                continue  # Report counts, not endpoint identifiers.
             print("\n    First record:")
             first = items[0]
             for field in ("external_id", "name", "ci_type", "status", "health_tier", "vendor"):
@@ -202,7 +204,7 @@ async def live_sync(source_name: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run a live telemetry sync")
-    parser.add_argument("--source", choices=["intune", "solarwinds", "all"], required=True)
+    parser.add_argument("--source", choices=["intune", "solarwinds", "ivanti", "crowdstrike", "zscaler", "all"], required=True)
     parser.add_argument("--dry-run", action="store_true",
                         help="Fetch from the live API but write nothing")
     args = parser.parse_args()

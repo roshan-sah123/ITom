@@ -128,6 +128,34 @@ class CIService:
             "classification": "vendor_and_machine_type",
         }
 
+    async def get_reconciliation_snapshot(
+        self, source_system: str, page: int, page_size: int,
+    ) -> Dict[str, Any]:
+        """Return bounded compact pages used by the Digital Workspace."""
+        items, total = await self.ci_repo.get_reconciliation_snapshot(
+            source_system, page, page_size,
+        )
+        for item in items:
+            item["attributes"] = {}
+            for key in (
+                "agent_version", "last_seen", "last_sync_date_time",
+                "user_principal_name", "raw_compliance_state", "host_status",
+                "registered_user", "registration_state", "tunnel_version",
+                "discovery_type", "last_login_user",
+            ):
+                value = item.pop(key)
+                if value is not None:
+                    item["attributes"][key] = value
+        total_pages = (total + page_size - 1) // page_size
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "has_next": page < total_pages,
+        }
+
     async def get_ci_by_id(self, ci_id: str | uuid.UUID) -> Optional[Any]:
         """Fetch a specific CI record by UUID, serialised to a plain dict."""
         record = await self.ci_repo.get_by_id(ci_id)

@@ -12,13 +12,17 @@ import {
   donutSlice,
 } from "./data";
 import type { IconName, WorkspaceConfig, Drilldown, Snapshot } from "./data";
+import type { PortalUser } from "./auth";
 import { usePortalSnapshot } from "./api";
+import { CyberGovernance } from "./CyberGovernance";
 import { InventoryPanel, SyncHistory } from "./Inventory";
 import { LocationScores } from "./LocationScores";
 import { AssetsAnalytics } from "./AssetsAnalytics";
 import { VendorManagement } from "./VendorManagement";
 import { KnowledgeCentre } from "./KnowledgeCentre";
 import { ModuleAccess } from "./ModuleAccess";
+import { PhaseOnePanel } from "./PhaseOnePanel";
+import { isReconciliationLanding, visibleSnapshotErrors } from "./snapshot";
 
 const iconPaths: Record<IconName, React.ReactNode> = {
   search: (
@@ -80,7 +84,94 @@ const iconPaths: Record<IconName, React.ReactNode> = {
       <path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
     </>
   ),
+  logout: (
+    <>
+      <path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4" />
+      <path d="M10 16l-4-4 4-4m-4 4h11" />
+    </>
+  ),
 };
+
+function initials(name?: string): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "OP";
+  return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}
+
+function DigitalWorkspaceReconciliation({
+  revision,
+  config,
+  globalSearch,
+  groupId,
+  initialStatus,
+  initialHealth,
+  groupName,
+  locations,
+}: {
+  revision: number;
+  config: WorkspaceConfig;
+  globalSearch: string;
+  groupId?: number;
+  initialStatus: string;
+  initialHealth: string;
+  groupName?: string;
+  locations: Array<{ id: string; name: string; endpoints: number }>;
+}) {
+  const [view, setView] = useState<"reconciliation" | "inventory">("reconciliation");
+  return (
+    <section className="dex-workspace">
+      <div className="dex-tabs" role="tablist" aria-label="Digital Workspace views">
+        <button
+          id="dex-reconciliation-tab"
+          role="tab"
+          aria-selected={view === "reconciliation"}
+          aria-controls="dex-reconciliation-panel"
+          className={view === "reconciliation" ? "dex-tab dex-tab--active" : "dex-tab"}
+          onClick={() => setView("reconciliation")}
+          type="button"
+        >
+          Reconciliation
+        </button>
+        <button
+          id="dex-inventory-tab"
+          role="tab"
+          aria-selected={view === "inventory"}
+          aria-controls="dex-inventory-panel"
+          className={view === "inventory" ? "dex-tab dex-tab--active" : "dex-tab"}
+          onClick={() => setView("inventory")}
+          type="button"
+        >
+          Endpoint inventory
+        </button>
+      </div>
+      <div
+        id="dex-reconciliation-panel"
+        role="tabpanel"
+        aria-labelledby="dex-reconciliation-tab"
+        hidden={view !== "reconciliation"}
+      >
+        <PhaseOnePanel automatedOnly />
+      </div>
+      <div
+        id="dex-inventory-panel"
+        role="tabpanel"
+        aria-labelledby="dex-inventory-tab"
+        hidden={view !== "inventory"}
+      >
+        <InventoryPanel
+          config={config}
+          revision={revision}
+          globalSearch={globalSearch}
+          groupId={groupId}
+          initialStatus={initialStatus}
+          initialHealth={initialHealth}
+          groupName={groupName}
+          locations={locations}
+        />
+      </div>
+    </section>
+  );
+}
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return (
@@ -101,6 +192,7 @@ const navigation = [
   "Home Page",
   "Operations Analytics",
   "Digital Workspace",
+  "Cyber Governance",
   "Assets Analytics",
   "Knowledge Center",
   "Vendor Management",
@@ -111,6 +203,7 @@ const navigationIcons: Record<string, IconName> = {
   "Home Page": "activity",
   "Operations Analytics": "server",
   "Digital Workspace": "monitor",
+  "Cyber Governance": "check",
   "Assets Analytics": "database",
   "Knowledge Center": "check",
   Automations: "refresh",
@@ -463,20 +556,35 @@ function LocationMatches({ report, loading }: { report?: Snapshot["locationMatch
   );
 }
 
-function App() {
-  const [activeNav, setActiveNav] = useState("Home Page");
+function App({ user = null, onSignOut, reconciliationLanding = false }: { user?: PortalUser | null; onSignOut?: () => void; reconciliationLanding?: boolean } = {}) {
+  const dexLanding = isReconciliationLanding(window.location.hash, reconciliationLanding, window.location.pathname);
+  const [activeNav, setActiveNav] = useState(window.location.pathname === "/cyber-governance"
+    ? "Cyber Governance" : dexLanding ? "Digital Workspace" : "Home Page");
+  const pilotWorkspace = activeNav === "Digital Workspace" && dexLanding;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
+    if (window.location.hash === "#dex-reconciliation") {
+      window.history.replaceState(null, "", "/dex-reconciliation");
+    }
+    const syncHashWorkspace = () => {
+      if (window.location.hash === "#dex-reconciliation" || window.location.pathname.replace(/\/+$/, "") === "/dex-reconciliation") {
+        setActiveNav("Digital Workspace");
+      }
+    };
     const refreshVisibleSnapshot = () => {
       if (!document.hidden) setRevision((value) => value + 1);
     };
+    syncHashWorkspace();
+    window.addEventListener("hashchange", syncHashWorkspace);
     const timer = window.setInterval(refreshVisibleSnapshot, 600_000);
     return () => {
+      window.removeEventListener("hashchange", syncHashWorkspace);
       window.clearInterval(timer);
     };
   }, []);
-  const { snapshot, pending, errors } = usePortalSnapshot(revision);
+  const { snapshot, pending, errors } = usePortalSnapshot(revision, activeNav !== "Cyber Governance");
+  const visibleErrors = visibleSnapshotErrors(errors, pilotWorkspace);
   const loading = pending.includes("freshness");
   const sourceLoading = (key: string) => pending.includes(key);
   const sourceDescription = (source: "INTUNE" | "SOLARWINDS") => {
@@ -556,6 +664,9 @@ function App() {
     pressure = false,
   ) {
     setActiveNav(item);
+    if (item === "Cyber Governance" || window.location.pathname === "/cyber-governance") {
+      window.history.replaceState(null, "", item === "Cyber Governance" ? "/cyber-governance" : "/");
+    }
     setInitialStatus(status);
     setGroupId(selectedGroup);
     setInitialHealth(health);
@@ -646,20 +757,32 @@ function App() {
             </span>
           </div>
           <div className="sidebar-user">
-            <span className="sidebar-user__avatar">OP</span>
+            <span className="sidebar-user__avatar">{initials(user?.name)}</span>
             <span className="sidebar-user__copy">
-              <strong>ITOM Operator</strong>
-              <small>Operations</small>
+              <strong title={user?.username || undefined}>{user?.name || "ITOM Operator"}</strong>
+              <small>{user?.username || "Operations"}</small>
             </span>
-            <button
-              aria-label="Open Knowledge Center"
-              className="sidebar-logout"
-              title="Knowledge Center"
-              onClick={() => navigate("Knowledge Center")}
-              type="button"
-            >
-              <Icon name="external" size={15} />
-            </button>
+            {onSignOut ? (
+              <button
+                aria-label="Sign out"
+                className="sidebar-logout"
+                title="Sign out"
+                onClick={onSignOut}
+                type="button"
+              >
+                <Icon name="logout" size={15} />
+              </button>
+            ) : (
+              <button
+                aria-label="Open Knowledge Center"
+                className="sidebar-logout"
+                title="Knowledge Center"
+                onClick={() => navigate("Knowledge Center")}
+                type="button"
+              >
+                <Icon name="external" size={15} />
+              </button>
+            )}
           </div>
         </div>
         <button
@@ -677,9 +800,9 @@ function App() {
       </nav>
 
       <main aria-busy={loading} className={activeNav === "Operations Analytics" && !showSync ? "operations-analytics" : undefined}>
-        {errors.length > 0 && (
+        {visibleErrors.length > 0 && (
           <div className="data-notice" role="alert">
-            Some data reads are unavailable: {errors.join(", ")}.{" "}
+            Some data reads are unavailable: {visibleErrors.join(", ")}.{" "}
             <button
               className="text-button"
               disabled={loading}
@@ -804,6 +927,8 @@ function App() {
               </aside>
 
           </>
+        ) : activeNav === "Cyber Governance" ? (
+          <ModuleAccess><CyberGovernance revision={revision}/></ModuleAccess>
         ) : activeNav === "Assets Analytics" ? (
           <ModuleAccess><AssetsAnalytics
             onRefresh={refreshSnapshot}
@@ -815,7 +940,16 @@ function App() {
           <ModuleAccess><KnowledgeCentre /></ModuleAccess>
         ) : (
           <>
-          <WorkspacePage
+          {pilotWorkspace ? <DigitalWorkspaceReconciliation
+            revision={revision}
+            config={workspaceConfigs[activeNav]}
+            globalSearch={globalQuery}
+            groupId={groupId}
+            initialStatus={initialStatus}
+            initialHealth={initialHealth}
+            groupName={locations.find(location => location.id === groupId)?.name}
+            locations={snapshot.locations?.items ?? []}
+          /> : <WorkspacePage
             key={activeNav}
             config={workspaceConfigs[activeNav]}
             snapshot={snapshot}
@@ -835,7 +969,7 @@ function App() {
             sourceGroups={locations}
             locationMatchesLoading={sourceLoading("locationMatches")}
             onClearSearch={() => setGlobalQuery("")}
-          />
+          />}
           </>
         )}
       </main>

@@ -284,8 +284,12 @@ class SyncService:
             existing.ip_address = ip
             existing.vendor = vendor or existing.vendor
             existing.model = model or existing.model
-            existing.serial_number = serial or existing.serial_number
-            existing.operating_system = os_ver or existing.operating_system
+            if source_system.upper() in {"IVANTI", "CROWDSTRIKE"}:
+                existing.serial_number = serial
+                existing.operating_system = os_ver
+            else:
+                existing.serial_number = serial or existing.serial_number
+                existing.operating_system = os_ver or existing.operating_system
             existing.location = location
             LocationService.assign(existing, assignment)
             existing.state_hash = new_hash

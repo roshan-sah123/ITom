@@ -4,6 +4,15 @@ from fastapi import APIRouter
 
 from app.api.v1.endpoints import analytics, assets, cmdb, health, intune, solarwinds, sync, system, locations, location_reviews
 from app.api.v1.endpoints import vendors, knowledge, module_access
+from app.core.config import settings
+
+
+def mount_governance(target: APIRouter) -> None:
+    environment = settings.ENVIRONMENT.strip().lower()
+    if ((environment == "development" and settings.GOVERNANCE_POC_ENABLED)
+            or (environment == "production" and settings.GOVERNANCE_LOCAL_ENABLED)):
+        from app.api.v1.endpoints.governance import router
+        target.include_router(router)
 
 api_router = APIRouter()
 
@@ -21,3 +30,4 @@ api_router.include_router(system.router)
 api_router.include_router(analytics.router)
 api_router.include_router(location_reviews.router)
 api_router.include_router(locations.router)
+mount_governance(api_router)

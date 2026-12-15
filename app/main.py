@@ -10,7 +10,8 @@ from typing import AsyncGenerator
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.endpoints import health
@@ -89,6 +90,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
 
 # Authoritative Freshness & Read-Only Guard Middleware
 app.add_middleware(FreshnessHeadersMiddleware)
@@ -150,10 +152,22 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 
 
 @app.get("/", tags=["Root"])
+@app.get("/cyber-governance", include_in_schema=False)
 async def root() -> FileResponse:
     """Serve the portal shell on the same origin as its API."""
     return FileResponse(FRONTEND_DIR / "index.html")
 
+
+@app.get("/dex-reconciliation/", include_in_schema=False)
+async def reconciliation_trailing_slash_redirect() -> RedirectResponse:
+    """Normalize the reconciliation deep link to one canonical path."""
+    return RedirectResponse(url="/dex-reconciliation", status_code=status.HTTP_308_PERMANENT_REDIRECT)
+
+
+@app.get("/dex-reconciliation", include_in_schema=False)
+async def reconciliation_workspace() -> FileResponse:
+    """Serve the portal shell for the Digital Workspace reconciliation route."""
+    return FileResponse(FRONTEND_DIR / "index.html")
 
 # API routes are registered above the static catch-all so `/api/v1/*` and
 # health probes always remain authoritative.

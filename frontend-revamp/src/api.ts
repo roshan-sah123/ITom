@@ -8,6 +8,12 @@ declare global {
   }
 }
 
+export class HttpReadError extends Error {
+  constructor(readonly status: number) {
+    super(`Data unavailable (HTTP ${status}). Retry the snapshot.`);
+  }
+}
+
 export async function getJson<T>(
   endpoint: string,
   signal?: AbortSignal,
@@ -20,17 +26,16 @@ export async function getJson<T>(
       : AbortSignal.timeout(30000),
   });
   if (!response.ok)
-    throw new Error(
-      `Data unavailable (HTTP ${response.status}). Retry the snapshot.`,
-    );
+    throw new HttpReadError(response.status);
   return response.json();
 }
 
-export function usePortalSnapshot(revision: number) {
+export function usePortalSnapshot(revision: number, enabled = true) {
   const [snapshot, setSnapshot] = useState<Snapshot>({});
   const [pending, setPending] = useState<string[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const routes = {
       intune: "/intune/summary", solarwinds: "/solarwinds/summary",
@@ -53,7 +58,7 @@ export function usePortalSnapshot(revision: number) {
       setPending((previous) => previous.filter((item) => item !== key));
     });
     return () => controller.abort();
-  }, [revision]);
+  }, [revision, enabled]);
   return { snapshot, pending, errors };
 
 }
