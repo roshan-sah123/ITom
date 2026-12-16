@@ -115,7 +115,7 @@ class FreshnessRepository:
             results["IVANTI"] = None
         if settings.FALCON_ENABLED:
             results["CROWDSTRIKE"] = None
-        if settings.ZCC_ENABLED:
+        if settings.ZSCALER_ENABLED:
             results["ZSCALER"] = None
         if self.session is None:
             return results
@@ -141,7 +141,7 @@ class FreshnessRepository:
             results["IVANTI"] = by_source.get("IVANTI")
         if settings.FALCON_ENABLED:
             results["CROWDSTRIKE"] = by_source.get("CROWDSTRIKE")
-        if settings.ZCC_ENABLED:
+        if settings.ZSCALER_ENABLED:
             results["ZSCALER"] = by_source.get("ZSCALER")
         for src in TRACKED_SOURCES:
             candidates = [t for t in (by_source.get(src), all_domains) if t is not None]

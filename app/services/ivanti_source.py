@@ -17,7 +17,7 @@ from src.sync.source_transport import proxy_request_options
 PATH = "/api/apigatewaydataservices/v1/devices"
 TOKEN_PATH = "/api/apigatewaydataservices/v1/token"
 SELECT_FIELDS = ("DiscoveryId,DeviceName,DisplayName,OS,Type,System,Owner,LDAPUser,"
-                 "LastSeenDate,PatchCompliancePercentage,ComplianceStatus")
+                 "LastSeenDate,PatchCompliancePercentage,ComplianceStatus,LoginName")
 RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 MAX_ATTEMPTS = 3
 MAX_AUTH_REFRESHES = 3
@@ -200,6 +200,8 @@ def _normalize(row):
             "ivanti_primary_owner_email": primary_email,
             "device_type": source_device_type(row.get("Type"), system.get("Type")),
             "user_email": next(iter(emails.values())) if len(emails) == 1 else None,
+            "last_signed_in_user": (source_text(_strip_ivanti_padding(row.get("LoginName")), 256)
+                                    if settings.GOVERNANCE_FULL_INVENTORY else None),
             # DEX metrics
             "last_checkin_datetime": last_checkin_datetime.isoformat() if last_checkin_datetime else None,
             "hours_since_checkin": round(hours_since_checkin, 2) if hours_since_checkin is not None else None,

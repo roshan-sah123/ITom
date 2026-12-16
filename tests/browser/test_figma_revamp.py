@@ -11,6 +11,50 @@ pytestmark = pytest.mark.browser
 
 
 @pytest.fixture
+async def governance_gap_url(api_environment, session, operator_inventory, monkeypatch, request):
+    from fastapi import APIRouter
+    from app.api.v1.router import mount_governance
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "GOVERNANCE_LOCAL_ENABLED", True)
+    monkeypatch.setattr(settings, "GOVERNANCE_FULL_INVENTORY", True)
+    routes = APIRouter(prefix="/api/v1")
+    mount_governance(routes)
+    monkeypatch.setattr(api_environment.router, "routes", [*routes.routes, *api_environment.routes])
+    session.add_all([
+        make_ci("CROWDSTRIKE", f"WS-GAP-{index:02}", "Unknown", "Unknown") for index in range(26)
+    ] + [make_ci("ZSCALER", "WS-GAP-00", "Unknown", "Unknown")])
+    await session.commit()
+    return request.getfixturevalue("revamp_portal_url")
+
+
+def test_governance_gap_csv_includes_all_matching_hostnames(governance_gap_url, browser_context):
+    page = browser_context.new_page()
+    page.goto(f"{governance_gap_url}cyber-governance")
+    page.get_by_role("button", name="Zscaler gaps: 28 hostnames").click()
+    table = page.get_by_role("table", name="Matching hostnames")
+    expect(table.locator("tbody tr")).to_have_count(25)
+    page.get_by_role("button", name="Next").click()
+    expect(table.locator("tbody tr")).to_have_count(3)
+    with page.expect_download() as downloaded:
+        page.get_by_role("button", name="Export gaps CSV").click()
+    download = downloaded.value
+    assert download.suggested_filename == "zscaler-gaps.csv"
+    with download.path().open(encoding="utf-8-sig", newline="") as file:
+        reader = csv.reader(file)
+        assert next(reader) == ["Hostname", "In CrowdStrike", "In Ivanti", "In Intune", "In Zscaler"]
+        rows = list(reader)
+        assert len(rows) == 28
+        assert {tuple(row) for row in rows} == {
+            *((f"WS-GAP-{index:02}", "Yes", "No", "No", "No") for index in range(1, 26)),
+            *((f"{status}-LAPTOP", "No", "No", "Yes", "No")
+              for status in ("COMPLIANT", "NONCOMPLIANT", "UNASSIGNED")),
+        }
+    page.close()
+
+
+@pytest.fixture
 async def drilldown_url(revamp_portal_url, session):
     session.add_all([
         make_ci('SOLARWINDS', f'EXTRA-SERVER-{index:02}', 'Up', 'Low' if index == 0 else 'High',

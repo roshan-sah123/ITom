@@ -104,6 +104,16 @@ function SourceRecords({ summary, revision, onBack }: { summary: SourceSummary; 
       { label: "Product type", value: row => row.source_fields?.product_type_desc },
       { label: "Email", value: row => row.source_fields?.email },
       { label: "Last login user", value: row => row.user },
+    ] : summary.source === "ZSCALER" ? [
+      { label: "Hostname", value: row => row.name },
+      { label: "Device ID", value: row => row.source_id },
+      { label: "OS version", value: row => row.os },
+      { label: "Registered user", value: row => row.user },
+      { label: "Agent version", value: row => row.source_fields?.agent_version },
+      { label: "Registration state", value: row => row.source_fields?.registration_state },
+      { label: "Vendor", value: row => row.source_fields?.device_vendor },
+      { label: "Model", value: row => row.source_fields?.device_model },
+      { label: "Last registration (UTC)", value: row => snapshotDate(row.source_fields?.last_registration ?? null) },
     ] : [
       { label: "Name", value: row => row.name }, { label: "Source ID", value: row => row.source_id },
       { label: "OS", value: row => row.os }, { label: "Serial", value: row => row.serial },
@@ -128,7 +138,8 @@ function SourceRecords({ summary, revision, onBack }: { summary: SourceSummary; 
             ? <th key={column.label} scope="row">{column.value(row) ?? "Not reported"}</th>
             : <td key={column.label}>{column.value(row) ?? "Not reported"}</td>)}
         </tr>)}</tbody>
-      </table></div> : <p>No records on this page.</p>}
+      </table></div> : <p>{summary.source === "ZSCALER" && data.total === 0 && !summary.last_success_at
+        ? "No Zscaler inventory has been collected yet." : "No records on this page."}</p>}
       {(data.page > 1 || data.total > data.page_size) && <nav aria-label="Record pages">
         <button className="button" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button>
         <button className="button" disabled={data.page * data.page_size >= data.total} onClick={() => setPage(data.page + 1)}>Next</button>

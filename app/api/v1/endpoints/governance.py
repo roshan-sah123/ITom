@@ -1,7 +1,5 @@
 """Loopback staging reads of persisted native source records."""
 
-from typing import Literal
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,7 +34,7 @@ def governance_service(session: AsyncSession = Depends(get_db)):
 
 def master_coverage_filters(
     device_type: list[MasterDeviceType] | None = Query(None, max_length=4),
-    platform: list[MasterPlatform] | None = Query(None, max_length=3),
+    platform: list[MasterPlatform] | None = Query(None, max_length=6),
     last_seen: MasterLastSeen | None = None,
 ) -> MasterCoverageFilters:
     return MasterCoverageFilters(device_type=device_type or [], platform=platform or [], last_seen=last_seen)
@@ -81,14 +79,13 @@ async def platform_coverage(request: Request, platform_filter: PlatformFilter = 
 
 @router.get("/platform-coverage-export", response_model=PlatformCoverageExport, response_model_exclude_none=True)
 async def platform_coverage_export(request: Request,
-                                   platform_filter: Literal["all", "crowdstrike", "ivanti"] = Query(alias="filter"),
+                                   platform_filter: PlatformFilter = Query(alias="filter"),
                                    service: GovernanceService = Depends(governance_service),
                                    filters: MasterCoverageFilters = Depends(master_coverage_filters)):
-    scope = PlatformFilter(platform_filter)
-    require_master_filter_scope(scope, filters)
+    require_master_filter_scope(platform_filter, filters)
     require_record_access(request)
     try:
-        result = await service.platform_coverage(scope, 1, None, True, filters=filters)
+        result = await service.platform_coverage(platform_filter, 1, None, True, filters=filters)
         return {"total": result["total"], "items": result["items"]}
     except SQLAlchemyError:
         raise HTTPException(503, "Platform coverage export unavailable.") from None

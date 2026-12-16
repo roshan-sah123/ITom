@@ -70,10 +70,11 @@ class Settings(BaseSettings):
 
     IVANTI_ENABLED: bool = False
     FALCON_ENABLED: bool = False
-    ZCC_ENABLED: bool = False
-    ZCC_VANITY_DOMAIN: Optional[str] = None
-    ZCC_CLIENT_ID: Optional[str] = None
-    ZCC_CLIENT_SECRET: Optional[str] = Field(default=None, repr=False)
+    ZSCALER_ENABLED: bool = False
+    ZSCALER_PORTAL_TOKEN_URL: Optional[str] = None
+    ZSCALER_PORTAL_BASE_URL: Optional[str] = None
+    ZSCALER_PORTAL_CLIENT_ID: Optional[str] = None
+    ZSCALER_PORTAL_CLIENT_SECRET: Optional[str] = Field(default=None, repr=False)
     FALCON_CLIENT_ID: Optional[str] = None
     FALCON_CLIENT_SECRET: Optional[str] = Field(default=None, repr=False)
     IVANTI_HOST: Optional[str] = None

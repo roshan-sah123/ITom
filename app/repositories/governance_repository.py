@@ -13,8 +13,9 @@ from app.schemas.governance import GovernanceSource, MasterCoverageFilters, Plat
 # Device observation timestamps, not login, ingestion, or pipeline timestamps.
 NATIVE_KEYS = {
     GovernanceSource.INTUNE: ("last_sync_date_time", "user_principal_name"),
-    GovernanceSource.IVANTI: ("last_checkin_datetime", None),
+    GovernanceSource.IVANTI: ("last_checkin_datetime", "last_signed_in_user"),
     GovernanceSource.CROWDSTRIKE: ("last_seen", "last_signed_in_user"),
+    GovernanceSource.ZSCALER: (None, "registered_user"),
 }
 
 SOURCE_FIELD_KEYS = {
@@ -28,7 +29,15 @@ SOURCE_FIELD_KEYS = {
         "agent_version": ("agent_version", 128), "product_type_desc": ("product_type_desc", 128),
         "email": ("user_email", 256),
     },
+    GovernanceSource.ZSCALER: {
+        "agent_version": ("agent_version", 128), "registration_state": ("registration_state", 16),
+        "device_vendor": ("device_vendor", 128), "device_model": ("device_model", 128),
+        "last_registration": ("last_registration", 64),
+    },
 }
+
+PLATFORM_SOURCES = ("crowdstrike", "ivanti", "intune", "zscaler")
+REPORTING_FILTERS = tuple(PlatformFilter(source) for source in PLATFORM_SOURCES)
 
 SOURCE_ISO_TIME = (
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]"
@@ -64,10 +73,10 @@ def bounded_percentage(dialect, key):
 
 
 def source_observation_time(dialect):
-    value = case(
-        (CI.source_system == "CROWDSTRIKE", bounded_attribute(dialect, NATIVE_KEYS[GovernanceSource.CROWDSTRIKE][0], 64)),
-        (CI.source_system == "IVANTI", bounded_attribute(dialect, NATIVE_KEYS[GovernanceSource.IVANTI][0], 64)),
-    )
+    value = case(*(
+        (CI.source_system == source.value, bounded_attribute(dialect, NATIVE_KEYS[source][0], 64))
+        for source in (GovernanceSource.CROWDSTRIKE, GovernanceSource.IVANTI, GovernanceSource.INTUNE)
+    ))
     day = func.substr(value, 1, 10)
     valid = (value.regexp_match(SOURCE_ISO_TIME) & (func.substr(day, 1, 4) > "0001")
              & (func.substr(value, 12, 2) < "24"))
@@ -118,7 +127,7 @@ class GovernanceRepository:
         items = select(
             CI.source_id, CI.name, CI.operating_system.label("os"), CI.serial_number.label("serial"),
             (bounded_attribute(dialect, user_key, 256) if user_key and include_user else literal(None)).label("user"),
-            bounded_attribute(dialect, seen_key, 64).label("last_seen"),
+            (bounded_attribute(dialect, seen_key, 64) if seen_key else literal(None)).label("last_seen"),
             (bounded_attribute(dialect, "source_hostname", 255)
              if source == GovernanceSource.IVANTI else literal(None)).label("native_name"),
             *details,
@@ -134,10 +143,12 @@ class GovernanceRepository:
         dialect = self.session.get_bind().dialect.name
         detail = []
         master_details = include_items and platform_filter == PlatformFilter.all
-        if include_items and platform_filter in (PlatformFilter.crowdstrike, PlatformFilter.ivanti):
+        # Endpoint-security tools supply device roles and owner details; device managers fill gaps.
+        security_source = CI.source_system.in_(("CROWDSTRIKE", "IVANTI"))
+        if include_items and platform_filter in REPORTING_FILTERS:
             source = CI.source_system == platform_filter.value.upper()
             seen_key, user_key = NATIVE_KEYS[GovernanceSource(platform_filter.value.upper())]
-            observed = bounded_attribute(dialect, seen_key, 64)
+            observed = bounded_attribute(dialect, seen_key, 64) if seen_key else literal(None)
             detail.append(case((func.count().filter(source) == 1, func.max(observed).filter(source)))
                           .label("last_seen"))
             for col, key in ((CI.operating_system, "os"), (CI.serial_number, "serial"),
@@ -150,7 +161,7 @@ class GovernanceRepository:
         if filters.device_type or master_details:
             role = bounded_attribute(dialect, "device_type", 32)
             subtype = bounded_attribute(dialect, "workstation_subtype", 32)
-            known_role = case((role.in_(("Workstation", "Server")), role))
+            known_role = case((security_source & role.in_(("Workstation", "Server")), role))
             known_subtype = case(((role == "Workstation") & (CI.source_system == "CROWDSTRIKE")
                                   & subtype.in_(("Laptop", "Desktop")), subtype))
             detail.extend([
@@ -164,13 +175,24 @@ class GovernanceRepository:
                     .label("workstation_subtype"),
                 ])
         if master_details:
-            native_user = case((CI.source_system == "CROWDSTRIKE",
-                                bounded_attribute(dialect, "last_signed_in_user", 256)))
-            for value, key in ((CI.operating_system, "os"), (CI.serial_number, "serial"),
-                               (native_user if include_user else literal(None), "last_signed_in_user"),
-                               (bounded_attribute(dialect, "user_email", 256) if include_user
-                                else literal(None), "user_email")):
-                detail.append(reported_value(func.nullif(func.trim(value), "")).label(key))
+            def source_value(source, value):
+                selected = case((CI.source_system == source, value))
+                return case((func.count(func.distinct(selected)) > 1, "Multiple values"), else_=func.max(selected))
+
+            def native_user(source):
+                key = NATIVE_KEYS[GovernanceSource(source)][1]
+                return source_value(source, func.nullif(func.trim(bounded_attribute(dialect, key, 256)), ""))
+
+            # Preference: CrowdStrike login, Ivanti login, Intune UPN, then Zscaler registered user.
+            master_user = func.coalesce(*(native_user(s) for s in ("CROWDSTRIKE", "IVANTI", "INTUNE", "ZSCALER")))
+            detail.append((master_user if include_user else literal(None)).label("last_signed_in_user"))
+            for value, key in ((CI.operating_system, "os"), (CI.serial_number, "serial")):
+                value = func.nullif(func.trim(value), "")
+                detail.append(func.coalesce(reported_value(case((security_source, value))),
+                                            reported_value(case((~security_source, value)))).label(key))
+            email = func.nullif(func.trim(bounded_attribute(dialect, "user_email", 256)), "")
+            detail.append((reported_value(case((security_source, email))) if include_user
+                           else literal(None)).label("user_email"))
         if filters.last_seen or master_details:
             now = datetime.now(timezone.utc)
             seen = source_observation_time(dialect)
@@ -182,23 +204,25 @@ class GovernanceRepository:
                 display_seen = (cast(observed, String) if dialect == "postgresql"
                                 else func.strftime("%Y-%m-%dT%H:%M:%fZ", observed))
                 detail.append(display_seen.label("last_seen"))
+        present = {source: (func.count().filter(CI.source_system == source.upper()) > 0).label(source)
+                   for source in PLATFORM_SOURCES}
         groups = select(
             name.label("name"),
             *detail,
-            (func.count().filter(CI.source_system == "CROWDSTRIKE") > 0).label("crowdstrike"),
-            (func.count().filter(CI.source_system == "IVANTI") > 0).label("ivanti"),
-        ).where(CI.is_active.is_(True), CI.source_system.in_(("CROWDSTRIKE", "IVANTI")),
+            *present.values(),
+        ).where(CI.is_active.is_(True), CI.source_system.in_([s.upper() for s in PLATFORM_SOURCES]),
                 name != "").group_by(name).cte("platform_names")
-        cs, iv = groups.c.crowdstrike, groups.c.ivanti
-        conditions = [{
-            PlatformFilter.all: true(),
-            PlatformFilter.crowdstrike: cs,
-            PlatformFilter.ivanti: iv,
-            PlatformFilter.missing_crowdstrike: ~cs,
-            PlatformFilter.missing_ivanti: ~iv,
-        }[platform_filter]]
+        flags = {source: groups.c[source] for source in PLATFORM_SOURCES}
+        cs, iv = flags["crowdstrike"], flags["ivanti"]
+        conditions = [true() if platform_filter == PlatformFilter.all
+                      else ~flags[platform_filter.value.removeprefix("missing_")]
+                      if platform_filter.value.startswith("missing_") else flags[platform_filter.value]]
         if filters.platform:
-            presence = {"both": cs & iv, "crowdstrike_only": cs & ~iv, "ivanti_only": iv & ~cs}
+            def only(source):
+                return and_(*(flag if key == source else ~flag for key, flag in flags.items()))
+
+            presence = {"both": cs & iv, "all_sources": and_(*flags.values()),
+                        **{f"{source}_only": only(source) for source in PLATFORM_SOURCES}}
             conditions.append(or_(*(presence[selection] for selection in filters.platform)))
         if filters.device_type:
             role, subtype = groups.c.role, groups.c.subtype
@@ -219,6 +243,8 @@ class GovernanceRepository:
             func.count().label("names"),
             func.count().filter(cs).label("cs_names"),
             func.count().filter(iv).label("iv_names"),
+            func.count().filter(flags["intune"]).label("in_names"),
+            func.count().filter(flags["zscaler"]).label("zs_names"),
             func.count().filter(matches).label("total"),
         ).select_from(groups)
         statement = counts

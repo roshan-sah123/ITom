@@ -98,7 +98,7 @@ class GovernanceService:
             approved = MACHINE_LABEL.fullmatch(r["name"])
             full = settings.GOVERNANCE_FULL_INVENTORY
             item = dict(name=r["name"] if full or approved else "[withheld]",
-                        crowdstrike=r["crowdstrike"], ivanti=r["ivanti"])
+                        crowdstrike=r["crowdstrike"], ivanti=r["ivanti"], intune=r["intune"], zscaler=r["zscaler"])
             if full and r.get("os"):
                 item["os"] = r["os"]
             if seen := device_time(r.get("last_seen")):
@@ -118,5 +118,6 @@ class GovernanceService:
                 item["serial"] = ("Multiple values" if serial == "Multiple values" else
                                   "****" + serial[-4:] if len(serial) > 4 else "****")
             items.append(item)
-        return dict(summary=dict(names=counts["names"], crowdstrike=counts["cs_names"], ivanti=counts["iv_names"]),
+        return dict(summary=dict(names=counts["names"], crowdstrike=counts["cs_names"], ivanti=counts["iv_names"],
+                                 intune=counts["in_names"], zscaler=counts["zs_names"]),
                     total=counts["total"], page=page, page_size=page_size, items=items)

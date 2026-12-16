@@ -8,6 +8,7 @@ class GovernanceSource(str, Enum):
     INTUNE = "INTUNE"
     IVANTI = "IVANTI"
     CROWDSTRIKE = "CROWDSTRIKE"
+    ZSCALER = "ZSCALER"
 
 
 class SourceSnapshot(BaseModel):
@@ -42,12 +43,16 @@ class PlatformFilter(str, Enum):
     all = "all"
     crowdstrike = "crowdstrike"
     ivanti = "ivanti"
+    intune = "intune"
+    zscaler = "zscaler"
     missing_crowdstrike = "missing_crowdstrike"
     missing_ivanti = "missing_ivanti"
+    missing_intune = "missing_intune"
+    missing_zscaler = "missing_zscaler"
 
 
 MasterDeviceType = Literal["workstation", "laptop", "desktop", "server"]
-MasterPlatform = Literal["crowdstrike_only", "ivanti_only", "both"]
+MasterPlatform = Literal["crowdstrike_only", "ivanti_only", "intune_only", "zscaler_only", "both", "all_sources"]
 MasterLastSeen = Literal["1", "5", "15", "30", "over_30", "unknown"]
 
 
@@ -61,12 +66,16 @@ class PlatformSummary(BaseModel):
     names: int
     crowdstrike: int
     ivanti: int
+    intune: int
+    zscaler: int
 
 
 class PlatformCoverageItem(BaseModel):
     name: str
     crowdstrike: bool
     ivanti: bool
+    intune: bool
+    zscaler: bool
     os: str | None = None
     serial: str | None = None
     last_signed_in_user: str | None = None

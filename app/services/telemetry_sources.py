@@ -491,7 +491,7 @@ def build_sources(source_system: str = "ALL", offline: bool = False) -> List[Tel
             wanted.append("IVANTI")
         if settings.FALCON_ENABLED and not offline:
             wanted.append("CROWDSTRIKE")
-        if settings.ZCC_ENABLED and not offline:
+        if settings.ZSCALER_ENABLED and not offline:
             wanted.append("ZSCALER")
     else:
         wanted = [scope]
@@ -509,10 +509,10 @@ def build_sources(source_system: str = "ALL", offline: bool = False) -> List[Tel
             from app.services.falcon_source import FalconSource
             sources.append(FalconSource())
         elif name == "ZSCALER":
-            if not settings.ZCC_ENABLED or offline:
-                raise ValueError("ZCC source disabled or unavailable in fixture mode")
-            from app.services.zcc_source import ZccSource
-            sources.append(ZccSource())
+            if not settings.ZSCALER_ENABLED or offline:
+                raise ValueError("Zscaler source disabled or unavailable in fixture mode")
+            from app.services.zscaler_source import ZscalerSource
+            sources.append(ZscalerSource())
         elif offline:
             sources.append(FixtureSource(name))
         elif name == "INTUNE":

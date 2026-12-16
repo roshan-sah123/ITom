@@ -50,11 +50,11 @@ async def get_sync_status(
     latest_splunk = await sync_repo.get_latest_sync_run(source_system="SPLUNK") if settings.SPLUNK_ASSETS_ENABLED else None
     latest_ivanti = await sync_repo.get_latest_sync_run(source_system="IVANTI") if settings.IVANTI_ENABLED else None
     latest_falcon = await sync_repo.get_latest_sync_run(source_system="CROWDSTRIKE") if settings.FALCON_ENABLED else None
-    latest_zcc = await sync_repo.get_latest_sync_run(source_system="ZSCALER") if settings.ZCC_ENABLED else None
+    latest_zscaler = await sync_repo.get_latest_sync_run(source_system="ZSCALER") if settings.ZSCALER_ENABLED else None
     now = datetime.now(timezone.utc)
 
     tracked = {"SOLARWINDS": latest_sw, "INTUNE": latest_intune, "SPLUNK": latest_splunk,
-               "IVANTI": latest_ivanti, "CROWDSTRIKE": latest_falcon, "ZSCALER": latest_zcc}
+               "IVANTI": latest_ivanti, "CROWDSTRIKE": latest_falcon, "ZSCALER": latest_zscaler}
     completed_runs = [r for r in tracked.values() if r and r.completed_at]
     last_run = max(completed_runs, key=lambda r: r.completed_at.replace(tzinfo=timezone.utc)) if completed_runs else None
     last_sync_time = last_run.completed_at if last_run and last_run.completed_at else None
@@ -104,10 +104,10 @@ async def get_sync_status(
             "records_processed": latest_falcon.records_processed if latest_falcon else 0,
         }} if settings.FALCON_ENABLED else {}),
         **({"zscaler": {
-            "status": latest_zcc.status if latest_zcc else "UNKNOWN",
-            "last_completed": _utc_iso(latest_zcc.completed_at if latest_zcc else None),
-            "records_processed": latest_zcc.records_processed if latest_zcc else 0,
-        }} if settings.ZCC_ENABLED else {}),
+            "status": latest_zscaler.status if latest_zscaler else "UNKNOWN",
+            "last_completed": _utc_iso(latest_zscaler.completed_at if latest_zscaler else None),
+            "records_processed": latest_zscaler.records_processed if latest_zscaler else 0,
+        }} if settings.ZSCALER_ENABLED else {}),
         "cadence_seconds": settings.SYNC_INTERVAL_SECONDS,
         "age_seconds": age_seconds,
         "last_sync": _utc_iso(last_sync_time),

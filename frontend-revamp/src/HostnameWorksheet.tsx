@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { getJson, HttpReadError } from "./api";
-import { coverageColumns, coverageCsvRows, hostnameColumns, masterColumns, masterCsvRows,
+import { coverageColumns, coverageCsvRows, coveragePlatforms, hostnameColumns, masterColumns, masterCsvRows,
   masterDetailValues, snapshotDate } from "./governance";
-import type { CoverageItem } from "./governance";
+import type { CoverageItem, CoveragePlatform } from "./governance";
 import { downloadCsv } from "./data";
 import { ModuleKeyDialog } from "./ModuleAccess";
 import "./governance.css";
@@ -10,12 +10,16 @@ import "./governance.css";
 const labels = {
   all: "Master data", crowdstrike: "CrowdStrike reporting", missing_crowdstrike: "CrowdStrike gaps",
   ivanti: "Ivanti reporting", missing_ivanti: "Ivanti gaps",
+  intune: "Intune reporting", missing_intune: "Intune gaps",
+  zscaler: "Zscaler reporting", missing_zscaler: "Zscaler gaps",
 } as const;
 const recordCount = (value: number) => value.toLocaleString();
 type Filter = keyof typeof labels;
 const deviceTypes = [["workstation", "Workstation"], ["laptop", "Laptop"],
   ["desktop", "Desktop"], ["server", "Server"]] as const;
-const platforms = [["crowdstrike_only", "CrowdStrike only"], ["ivanti_only", "Ivanti only"], ["both", "Both"]] as const;
+const platforms = [["crowdstrike_only", "CrowdStrike only"], ["ivanti_only", "Ivanti only"],
+  ["intune_only", "Intune only"], ["zscaler_only", "Zscaler only"],
+  ["both", "CrowdStrike and Ivanti"], ["all_sources", "All 4 sources"]] as const;
 const lastSeenOptions = [["", "Any time"], ["1", "Within 1 day"], ["5", "Within 5 days"],
   ["15", "Within 15 days"], ["30", "Within 30 days"], ["over_30", "Older than 30 days"],
   ["unknown", "Not reported"]] as const;
@@ -31,7 +35,7 @@ function toggle<T>(values: T[], value: T, checked: boolean) {
 }
 
 type Coverage = {
-  summary: { names: number; crowdstrike: number; ivanti: number };
+  summary: { names: number } & Record<CoveragePlatform, number>;
   total: number; page: number; page_size: number;
   items: CoverageItem[];
 };
@@ -81,7 +85,7 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
   }, [path, key]);
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
-  const reporting = detail?.filter === "crowdstrike" || detail?.filter === "ivanti";
+  const reporting = coveragePlatforms.some(([key]) => key === detail?.filter);
   useEffect(() => {
     if (detail) heading.current?.focus();
   }, [detail]);
@@ -112,10 +116,13 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
         `/governance/platform-coverage-export?${selection}`,
       );
       if (result.items.length !== result.total) throw new Error("Inventory export was incomplete; retry.");
-      const masterExport = filter === "all";
-      downloadCsv(masterExport ? "master-data.csv" : `${filter}-inventory.csv`,
-        masterExport ? masterColumns : coverageColumns,
-        masterExport ? masterCsvRows(result.items) : coverageCsvRows(result.items));
+      if (filter === "all") {
+        downloadCsv("master-data.csv", masterColumns, masterCsvRows(result.items));
+      } else if (filter.startsWith("missing_")) {
+        downloadCsv(`${filter.slice("missing_".length)}-gaps.csv`, hostnameColumns, coverageCsvRows(result.items, false));
+      } else {
+        downloadCsv(`${filter}-inventory.csv`, coverageColumns, coverageCsvRows(result.items));
+      }
     } catch (error) {
       setExportError(error instanceof Error ? error.message : "Inventory export failed.");
       setExportNeedsKey(error instanceof HttpReadError && error.status === 401);
@@ -125,8 +132,8 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
   }
   return <section className={`coverage-sheet${master ? " coverage-sheet-master" : ""}`}>
     <h1>Cyber Governance</h1>
-    {!detail ? <p>CrowdStrike and Ivanti · Last-known hostname inventory</p> : <>
-      <button className="text-button" disabled={master && exporting}
+    {!detail ? <p>CrowdStrike, Ivanti, Intune and Zscaler · Last-known hostname inventory</p> : <>
+      <button className="text-button" disabled={exporting}
         onClick={() => { setPage(1); setDetail(undefined); }}>Back to summary</button>
       <h2 tabIndex={-1} ref={heading}>{labels[detail.filter]}</h2>
     </>}
@@ -169,9 +176,10 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
           onClick={() => updateFilters(emptyFilters)}>Clear filters</button>
       </div>
     </div>}
-    {master && <p>Fields combine active CrowdStrike and Ivanti observations by hostname, not verified device identity.
+    {master && <p>Fields combine active CrowdStrike, Ivanti, Intune and Zscaler observations by hostname, not verified device identity.
+      Device type, OS, serial and email prefer CrowdStrike and Ivanti; Intune and Zscaler fill OS, serial and user where those tools do not report.
       Different reported values show as Multiple values; missing fields show as Not reported.
-      Last seen is the latest valid device observation used by the filter.
+      Last seen is the latest valid CrowdStrike, Ivanti or Intune device observation used by the filter.
       Agent status is not supplied by these feeds; platform presence does not prove a running agent.</p>}
     {!current && <p role="status">{detail ? "Loading records…" : "Loading coverage…"}</p>}
     {current?.error && <p role="alert">{current.error} <button className="text-button" onClick={() => setAttempt(n => n + 1)}>Retry</button></p>}
@@ -180,25 +188,25 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
     {data && (!detail ? <>
       <div className="coverage-master"><strong>Master data</strong>{number("all", data.summary.names)}</div>
       <table aria-label="Platform coverage"><thead><tr><th scope="col">Platform</th><th scope="col">Reporting</th><th scope="col">Gaps</th></tr></thead>
-        <tbody>{(["crowdstrike", "ivanti"] as const).map(s =>
-          <tr key={s}><th scope="row">{s === "ivanti" ? "Ivanti" : "CrowdStrike"}</th>
+        <tbody>{coveragePlatforms.map(([s, label]) =>
+          <tr key={s}><th scope="row">{label}</th>
             <td>{number(s, data.summary[s])}</td><td>{number(`missing_${s}`, data.summary.names - data.summary[s])}</td></tr>)}</tbody>
       </table>
-      <p>{!data.summary.names && "No active named inventory. "}Select a count to see its hostnames. A gap means observed only in the other tool, not a confirmed missing agent.</p>
+      <p>{!data.summary.names && "No active named inventory. "}Select a count to see its hostnames. A gap means observed only in the other tools, not a confirmed missing agent.</p>
       <button className="button" type="button" onClick={() => downloadCsv("cyber-governance-summary.csv",
         ["Platform", "Master data", "Reporting", "Gaps"],
-        (["crowdstrike", "ivanti"] as const).map(s => [
-          s === "ivanti" ? "Ivanti" : "CrowdStrike", String(data.summary.names),
+        coveragePlatforms.map(([s, label]) => [
+          label, String(data.summary.names),
           String(data.summary[s]), String(data.summary.names - data.summary[s]),
         ]))}>Export summary CSV</button>
     </> : <>
       <p role="status">{recordCount(data.total)} matching hostnames{data.items.length > 0 &&
         ` · Showing ${recordCount((page - 1) * data.page_size + 1)}–${recordCount((page - 1) * data.page_size + data.items.length)}`}</p>
       {!filtering && data.total !== detail.count && <p>Inventory changed since you opened the summary. This table uses the latest count.</p>}
-      {(master || reporting) && <button className="button" type="button" disabled={exporting}
+      <button className="button" type="button" disabled={exporting}
         onClick={() => void exportInventory(detail.filter)}>
-        {exporting ? "Exporting…" : master ? "Export master data CSV" : "Export inventory CSV"}
-      </button>}
+        {exporting ? "Exporting…" : master ? "Export master data CSV" : reporting ? "Export inventory CSV" : "Export gaps CSV"}
+      </button>
       {exportError && <p role="alert">{exportError}</p>}
       {exportNeedsKey && detail && <ModuleKeyDialog
         onUnlock={() => { setExportNeedsKey(false); void exportInventory(detail.filter); }}
@@ -211,8 +219,8 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
           <th scope="col">Device last seen (UTC)</th><th scope="col">BitLocker status</th></>}
       </tr></thead><tbody>{data.items.map((row, i) => <tr key={`${page}-${i}`}>
         <th scope="row">{row.name === "[withheld]" ? "Name withheld" : row.name}</th>
-        <td>{row.crowdstrike ? "Yes" : "No"}</td><td>{row.ivanti ? "Yes" : "No"}</td>
-        {master && masterDetailValues(row).map((value, index) => <td key={masterColumns[index + 3]}>
+        {coveragePlatforms.map(([key]) => <td key={key}>{row[key] ? "Yes" : "No"}</td>)}
+        {master && masterDetailValues(row).map((value, index) => <td key={masterColumns[index + hostnameColumns.length]}>
           {index === 4 ? snapshotDate(value) : index === 7 && row.name === "[withheld]"
             ? "Withheld" : value || "Not reported"}
         </td>)}
