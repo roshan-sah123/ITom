@@ -28,7 +28,6 @@ members should not need archived reports for normal development or operations.
 
 ### Data and operations
 
-- [ITOM data lifecycle](ITOM_DATA_LIFECYCLE.md)
 - [Sync strategy](SYNC_STRATEGY.md)
 - [Decision metrics](DECISION_METRICS.md)
 - [Inventory locations](INVENTORY_LOCATIONS.md)

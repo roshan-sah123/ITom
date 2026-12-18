@@ -1,8 +1,0 @@
-$kind: http-request
-url: https://zsapi.zscalerthree.net/api/v1/devices
-method: GET
-auth:
-  type: bearer
-  credentials:
-    token: "{{auth_secret_0jiz}}"
-order: 1000

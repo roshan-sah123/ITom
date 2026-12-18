@@ -36,7 +36,7 @@ function useRead<T>(path: string, revision: number) {
 
 function ReadAction({ error, refresh }: { error?: string; refresh: () => void }) {
   return <>{error && <p role="alert">{error}</p>}
-    <button className="button button--secondary" type="button" onClick={refresh}>{error ? "Retry" : "Refresh"}</button></>;
+    <button className="button" type="button" onClick={refresh}>{error ? "Retry" : "Refresh"}</button></>;
 }
 
 function SourceTable({ revision, onOpen, restore }: {
@@ -68,7 +68,7 @@ function SourceTable({ revision, onOpen, restore }: {
           <td>{snapshotDate(row.last_success_at)}</td><td>{row.last_attempt_status ?? "Not reported"}</td>
         </tr>)}</tbody>
       </table></div>
-      <button className="button button--secondary" type="button" onClick={() => downloadCsv("cyber-governance-summary.csv", summaryColumns, summaryCsvRows(sources))}>Export summary CSV</button>
+      <button className="button" type="button" onClick={() => downloadCsv("cyber-governance-summary.csv", summaryColumns, summaryCsvRows(sources))}>Export summary CSV</button>
     </> : <p role="status">No governance sources reported.</p>)}
   </>;
 }
@@ -141,8 +141,8 @@ function SourceRecords({ summary, revision, onBack }: { summary: SourceSummary; 
       </table></div> : <p>{summary.source === "ZSCALER" && data.total === 0 && !summary.last_success_at
         ? "No Zscaler inventory has been collected yet." : "No records on this page."}</p>}
       {(data.page > 1 || data.total > data.page_size) && <nav aria-label="Record pages">
-        <button className="button button--secondary" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button>
-        <button className="button button--secondary" disabled={data.page * data.page_size >= data.total} onClick={() => setPage(data.page + 1)}>Next</button>
+        <button className="button" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button>
+        <button className="button" disabled={data.page * data.page_size >= data.total} onClick={() => setPage(data.page + 1)}>Next</button>
       </nav>}
     </>}
   </>;
@@ -152,17 +152,9 @@ export function CyberGovernance({ revision }: { revision: number }) {
   const [inventory, setInventory] = useState(false);
   const [detail, setDetail] = useState<SourceSummary>();
   const [restore, setRestore] = useState<Source>();
-  return <section className="governance">
-    {inventory ? <>
-      <div className="governance-switch"><button type="button" className="button button--secondary"
-        onClick={() => setInventory(false)}>View hostname coverage</button></div>
-      {detail
-        ? <SourceRecords summary={detail} revision={revision} onBack={() => { setRestore(detail.source); setDetail(undefined); }}/>
-        : <SourceTable revision={revision} restore={restore} onOpen={setDetail}/>}
-    </> : <>
-      <HostnameWorksheet revision={revision}/>
-      <button type="button" className="text-button governance-switch--subtle"
-        onClick={() => setInventory(true)}>View source inventory and sync status</button>
-    </>}
-  </section>;
+  return <section className="governance"><button type="button" className="text-button"
+    onClick={() => setInventory(value => !value)}>{inventory ? "View hostname coverage" : "View source inventory and sync status"}</button>
+    {!inventory ? <HostnameWorksheet revision={revision}/> : detail
+    ? <SourceRecords summary={detail} revision={revision} onBack={() => { setRestore(detail.source); setDetail(undefined); }}/>
+    : <SourceTable revision={revision} restore={restore} onOpen={setDetail}/>}</section>;
 }

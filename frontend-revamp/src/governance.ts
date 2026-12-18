@@ -40,51 +40,6 @@ export type CoverageItem = Record<CoveragePlatform, boolean> & {
   workstation_subtype?: string;
 };
 export const hostnameColumns = ["Hostname", ...coveragePlatforms.map(([, label]) => `In ${label}`)];
-
-// Rounds down so incomplete coverage never displays as 100%.
-export function coveragePercent(reporting: number, names: number): string | null {
-  if (!Number.isFinite(reporting) || !Number.isFinite(names) || names <= 0) return null;
-  return `${(Math.floor(Math.min(reporting / names, 1) * 1000) / 10).toFixed(1)}%`;
-}
-
-export type InventoryKind = "reporting" | "gaps";
-export type InventoryPlatform = "crowdstrike_only" | "ivanti_only" | "intune_only" | "zscaler_only" | "both" | "all_sources";
-export type InventoryDeviceType = "workstation" | "laptop" | "desktop" | "server";
-export type InventoryLastSeen = "" | "1" | "5" | "15" | "30" | "over_30" | "unknown";
-export const inventoryPlatformLabels: Record<InventoryPlatform, string> = {
-  crowdstrike_only: "CrowdStrike only", ivanti_only: "Ivanti only", intune_only: "Intune only",
-  zscaler_only: "Zscaler only", both: "CrowdStrike and Ivanti", all_sources: "All 4 sources",
-};
-
-// "both" means CrowdStrike and Ivanti; options that cannot occur within the scope are omitted.
-export function scopePlatforms(source: CoveragePlatform, kind: InventoryKind): InventoryPlatform[] {
-  const security = source === "crowdstrike" || source === "ivanti";
-  if (kind === "reporting") return [`${source}_only`, ...(security ? ["both" as const] : []), "all_sources"];
-  return [...coveragePlatforms.filter(([key]) => key !== source).map(([key]) => `${key}_only` as const),
-    ...(security ? [] : ["both" as const])];
-}
-
-export function inventoryQuery(source: CoveragePlatform, kind: InventoryKind, filters: {
-  deviceTypes: InventoryDeviceType[]; platforms: InventoryPlatform[]; lastSeen: InventoryLastSeen;
-}) {
-  const query = new URLSearchParams({ filter: kind === "gaps" ? `missing_${source}` : source });
-  const allowed = scopePlatforms(source, kind);
-  for (const platform of allowed.filter(option => filters.platforms.includes(option))) query.append("platform", platform);
-  for (const type of filters.deviceTypes) query.append("device_type", type);
-  if (filters.lastSeen) query.set("last_seen", filters.lastSeen);
-  return query.toString();
-}
-
-export function lastSeenLabel(value: string | undefined | null, now = new Date()) {
-  const time = value ? Date.parse(value) : NaN;
-  if (!Number.isFinite(time) || time > now.getTime()) return "Not reported";
-  const seen = new Date(time);
-  if (seen.toDateString() === now.toDateString())
-    return `Today, ${String(seen.getHours()).padStart(2, "0")}:${String(seen.getMinutes()).padStart(2, "0")}`;
-  const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const days = Math.max(1, Math.round((midnight(now) - midnight(seen)) / 86_400_000));
-  return `${days} day${days === 1 ? "" : "s"} ago`;
-}
 const presence = (row: CoverageItem) => coveragePlatforms.map(([key]) => row[key] ? "Yes" : "No");
 export function platformLabel(row: CoverageItem) {
   const present = coveragePlatforms.filter(([key]) => row[key]).map(([, label]) => label);
