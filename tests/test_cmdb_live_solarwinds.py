@@ -1,7 +1,10 @@
+import csv
 import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -98,10 +101,25 @@ class TestCIClassification(unittest.TestCase):
 
 class TestCMDBServiceMathematicalInvariants(unittest.TestCase):
     def setUp(self):
-        self.service = CMDBService()
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        raw_path = os.path.join(self.tmpdir.name, "nodes.json")
+        raw_path_patch = patch("src.sync.cmdb_generator.DEFAULT_RAW_NODES_PATH", raw_path)
+        raw_path_patch.start()
+        self.addCleanup(raw_path_patch.stop)
+        self.nodes = [
+            {"NodeID": 1, "Caption": "server", "Vendor": "Windows", "MachineType": "Windows 2019 Server", "Status": 1},
+            {"NodeID": 2, "Caption": "router", "Vendor": "Cisco", "MachineType": "Cisco 3925K9", "Status": 3},
+            {"NodeID": 3, "Caption": "firewall", "Vendor": "Fortinet", "MachineType": "FortiGate-100F", "Status": 2},
+        ]
+        self.client = Mock()
+        self.client.fetch_nodes.return_value = self.nodes
+        self.service = CMDBService(client=self.client)
 
     def test_sync_and_save_invariants(self):
-        summary = self.service.sync_and_save()
+        json_path = os.path.join(self.tmpdir.name, "summary.json")
+        csv_path = os.path.join(self.tmpdir.name, "inventory.csv")
+        summary = self.service.sync_and_save(json_path, csv_path)
         meta = summary["metadata"]
         metrics = summary["metrics"]
         type_dist = summary["ci_type_distribution"]
@@ -111,8 +129,15 @@ class TestCMDBServiceMathematicalInvariants(unittest.TestCase):
         sample_devices = summary["sample_devices"]
 
         total_cis = meta["total_configuration_items"]
-        self.assertGreaterEqual(total_cis, 1000, "Total CIs should be at least 1000")
+        self.client.fetch_nodes.assert_called_once_with()
+        self.assertEqual(total_cis, len(self.nodes))
         self.assertEqual(len(sample_devices), total_cis)
+        self.assertEqual(type_dist, {"Server": 1, "Router": 1, "Firewall": 1})
+        self.assertEqual(health_dist, {"High": 1, "Medium": 1, "Low": 1})
+        with open(json_path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), summary)
+        with open(csv_path, encoding="utf-8", newline="") as f:
+            self.assertEqual({row["ci_id"] for row in csv.DictReader(f)}, {"SW-NODE-1", "SW-NODE-2", "SW-NODE-3"})
 
         # Invariant 1: Sum of CI types equals total
         self.assertEqual(sum(type_dist.values()), total_cis)
