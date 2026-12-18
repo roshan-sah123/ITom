@@ -119,8 +119,49 @@ async def test_master_filters_combine_before_pagination_and_export(client, sessi
     assert [row["name"] for row in export["items"]] == ["WS-0001", "WS-0002"]
     workstations = await client.get(BASE + "/platform-coverage", params={"device_type": "workstation"})
     assert [row["name"] for row in workstations.json()["items"]] == ["WS-0001", "WS-0003", "WS-0007"]
-    assert (await client.get(BASE + "/platform-coverage-export?filter=ivanti&platform=both")).status_code == 422
     assert (await client.get(BASE + "/platform-coverage?device_type=vm")).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_reporting_and_gap_scopes_accept_filters_without_widening_or_disclosing(client, session, monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent, stale = (now - timedelta(days=2)).isoformat(), (now - timedelta(days=40)).isoformat()
+    session.add_all([
+        ci("CROWDSTRIKE", "c1", name="WS-0001", device_type="Server", last_seen=recent),
+        ci("INTUNE", "n1", name="WS-0001"),
+        # Intune saw WS-0002 recently, but CrowdStrike's own observation is stale.
+        ci("CROWDSTRIKE", "c2", name="WS-0002", device_type="Server", last_seen=stale),
+        ci("INTUNE", "n2", name="WS-0002", last_sync_date_time=recent),
+        ci("CROWDSTRIKE", "c3", name="WS-0003", device_type="Workstation", last_seen=recent),
+        ci("IVANTI", "i3", name="WS-0003"),
+        ci("IVANTI", "i4", name="WS-0004", device_type="Server", last_checkin_datetime=recent),
+        ci("ZSCALER", "z5", name="WS-0005"),
+    ])
+    await session.commit()
+
+    def names(response):
+        assert response.status_code == 200, response.text
+        return [row["name"] for row in response.json()["items"]]
+
+    reporting = [("filter", "crowdstrike"), ("device_type", "server"), ("last_seen", "5")]
+    assert names(await client.get(BASE + "/platform-coverage", params=reporting)) == ["WS-0001"]
+    export = await client.get(BASE + "/platform-coverage-export", params=reporting)
+    assert names(export) == ["WS-0001"] and export.json()["total"] == 1
+    page = (await client.get(BASE + "/platform-coverage", params=reporting)).json()
+    assert page["summary"] == {"names": 5, "crowdstrike": 3, "ivanti": 2, "intune": 2, "zscaler": 1}
+    stale_view = [("filter", "crowdstrike"), ("last_seen", "over_30")]
+    assert names(await client.get(BASE + "/platform-coverage", params=stale_view)) == ["WS-0002"]
+    # A platform option outside the scope narrows to nothing rather than widening it.
+    outside = [("filter", "crowdstrike"), ("platform", "ivanti_only")]
+    assert names(await client.get(BASE + "/platform-coverage", params=outside)) == []
+
+    monkeypatch.setattr(settings, "GOVERNANCE_FULL_INVENTORY", True)
+    gaps = [("filter", "missing_crowdstrike"), ("platform", "ivanti_only"), ("device_type", "server")]
+    rows = (await client.get(BASE + "/platform-coverage", params=gaps)).json()["items"]
+    assert [row["name"] for row in rows] == ["WS-0004"]
+    assert set(rows[0]) == {"name", "crowdstrike", "ivanti", "intune", "zscaler"}
+    gap_export = (await client.get(BASE + "/platform-coverage-export", params=gaps)).json()
+    assert gap_export == {"total": 1, "items": rows}
 
 
 @pytest.mark.asyncio
@@ -345,7 +386,8 @@ async def test_gap_export_matches_each_source_gap_view_without_disclosing_detail
                    for row in result["items"])
 
     params = {"filter": "missing_zscaler"}
-    assert (await client.get(export_url, params={**params, "platform": "both"})).status_code == 422
+    narrowed = await client.get(export_url, params={**params, "platform": "both"})
+    assert narrowed.status_code == 200 and narrowed.json() == {"total": 0, "items": []}
     monkeypatch.setattr(settings, "GOVERNANCE_FULL_INVENTORY", False)
     masked = await client.get(export_url, params=params)
     assert masked.status_code == 200

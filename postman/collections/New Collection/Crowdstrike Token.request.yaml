@@ -1,0 +1,13 @@
+$kind: http-request
+description: ""
+url: https://api.us-2.crowdstrike.com/oauth2/token
+method: POST
+body:
+  type: urlencoded
+  content:
+    client_id: 1156fb6ba4704fb3b1a43776142da767
+    client_secret: MZj04HVL8d19Wef6tv5zUTaxgKX3wNoAkm2O7sYC
+    grant_type: client_credentials
+auth:
+  type: bearer
+order: 3000

@@ -40,11 +40,6 @@ def master_coverage_filters(
     return MasterCoverageFilters(device_type=device_type or [], platform=platform or [], last_seen=last_seen)
 
 
-def require_master_filter_scope(platform_filter: PlatformFilter, filters: MasterCoverageFilters):
-    if platform_filter != PlatformFilter.all and (filters.device_type or filters.platform or filters.last_seen):
-        raise HTTPException(422, "Device, platform, and last-seen filters apply only to Master data.")
-
-
 @router.get("/sources", response_model=GovernanceSources)
 async def sources(service: GovernanceService = Depends(governance_service)):
     try:
@@ -68,7 +63,6 @@ async def platform_coverage(request: Request, platform_filter: PlatformFilter = 
                             page: int = Query(1, ge=1, le=10000), page_size: int = Query(25, ge=1, le=100),
                             include_items: bool = True, service: GovernanceService = Depends(governance_service),
                             filters: MasterCoverageFilters = Depends(master_coverage_filters)):
-    require_master_filter_scope(platform_filter, filters)
     if include_items:
         require_record_access(request)
     try:
@@ -82,7 +76,6 @@ async def platform_coverage_export(request: Request,
                                    platform_filter: PlatformFilter = Query(alias="filter"),
                                    service: GovernanceService = Depends(governance_service),
                                    filters: MasterCoverageFilters = Depends(master_coverage_filters)):
-    require_master_filter_scope(platform_filter, filters)
     require_record_access(request)
     try:
         result = await service.platform_coverage(platform_filter, 1, None, True, filters=filters)

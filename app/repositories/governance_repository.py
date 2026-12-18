@@ -197,7 +197,11 @@ class GovernanceRepository:
             now = datetime.now(timezone.utc)
             seen = source_observation_time(dialect)
             ceiling = now if dialect == "postgresql" else func.julianday(now.isoformat())
-            observed = func.max(seen).filter(seen <= ceiling)
+            eligible = seen <= ceiling
+            if platform_filter in REPORTING_FILTERS:
+                # A source's reporting list ages by that source's own observation.
+                eligible = eligible & (CI.source_system == platform_filter.value.upper())
+            observed = func.max(seen).filter(eligible)
             detail.append(observed.label("observed_at"))
             if master_details:
                 # Normalize the same observation used by the age filter, not a raw string maximum.

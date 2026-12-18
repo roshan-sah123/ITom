@@ -1,11 +1,20 @@
 import { useEffect, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { getJson, HttpReadError } from "./api";
-import { coverageColumns, coverageCsvRows, coveragePlatforms, hostnameColumns, masterColumns, masterCsvRows,
+import { GovernanceInventory, GovIcon, useCoverage } from "./GovernanceInventory";
+import type { Coverage } from "./GovernanceInventory";
+import { coveragePercent, coveragePlatforms, hostnameColumns, masterColumns, masterCsvRows,
   masterDetailValues, snapshotDate } from "./governance";
-import type { CoverageItem, CoveragePlatform } from "./governance";
+import type { CoverageItem, CoveragePlatform, InventoryKind } from "./governance";
 import { downloadCsv } from "./data";
 import { ModuleKeyDialog } from "./ModuleAccess";
 import "./governance.css";
+
+const sources = coveragePlatforms;
+const sourceHints: Record<CoveragePlatform, string> = {
+  crowdstrike: "Endpoint security", ivanti: "Endpoint management",
+  intune: "Device management", zscaler: "Network access client",
+};
 
 const labels = {
   all: "Master data", crowdstrike: "CrowdStrike reporting", missing_crowdstrike: "CrowdStrike gaps",
@@ -15,6 +24,7 @@ const labels = {
 } as const;
 const recordCount = (value: number) => value.toLocaleString();
 type Filter = keyof typeof labels;
+type GapFilter = Extract<Filter, `missing_${string}`>;
 const deviceTypes = [["workstation", "Workstation"], ["laptop", "Laptop"],
   ["desktop", "Desktop"], ["server", "Server"]] as const;
 const platforms = [["crowdstrike_only", "CrowdStrike only"], ["ivanti_only", "Ivanti only"],
@@ -34,34 +44,72 @@ function toggle<T>(values: T[], value: T, checked: boolean) {
   return checked ? [...values, value] : values.filter(existing => existing !== value);
 }
 
-type Coverage = {
-  summary: { names: number } & Record<CoveragePlatform, number>;
-  total: number; page: number; page_size: number;
-  items: CoverageItem[];
-};
-
-function message(error: unknown) {
-  if (error instanceof HttpReadError) {
-    if (error.status === 401) return "Sign in to view coverage.";
-    if (error.status === 403) return "You do not have permission to view coverage.";
-    if (error.status === 503) return "Coverage is temporarily unavailable.";
-  }
-  return "Could not load coverage. Check your connection and retry.";
+function GapInventory({ filter, revision }: { filter: GapFilter; revision: number }) {
+  const [page, setPage] = useState(1);
+  const [showKey, setShowKey] = useState(false);
+  const { current, retry } = useCoverage(
+    `/governance/platform-coverage?filter=${filter}&include_items=true&page=${page}&page_size=25`, revision,
+  );
+  const data = current?.data;
+  return <div className="cg-panel__body">
+    {!current && <p className="cg-state" role="status">Loading records…</p>}
+    {current?.error && <p className="cg-state cg-state--error" role="alert">{current.error}
+      <button className="button button--secondary" type="button" onClick={retry}>Retry</button>
+      {current.needsKey && <button className="button button--secondary" type="button"
+        onClick={() => setShowKey(true)}>Enter access key</button>}
+    </p>}
+    {current?.needsKey && showKey && <ModuleKeyDialog onClose={() => setShowKey(false)}
+      onUnlock={() => { setShowKey(false); retry(); }}/>}
+    {data && <>
+      <p className="cg-state" role="status">{recordCount(data.total)} matching hostnames{data.items.length > 0 &&
+        ` · Showing ${recordCount((data.page - 1) * data.page_size + 1)}–${recordCount((data.page - 1) * data.page_size + data.items.length)}`}</p>
+      {data.items.length ? <ul className="cg-host-grid" aria-label="Matching hostnames">{data.items.map((row, i) => {
+        const missing = filter.slice("missing_".length);
+        const observed = sources.filter(([key]) => row[key]).map(([key, name]) => ({ key, name, observed: true }));
+        const presence = [...observed, ...sources.filter(([key]) => key === missing)
+          .map(([key, name]) => ({ key, name, observed: false }))];
+        return <li key={`${page}-${i}`} className="cg-host-card">
+          <span className="cg-icon-box"><GovIcon name="monitor"/></span>
+          <span className="cg-host-card__copy">
+            <strong>{row.name === "[withheld]" ? "Name withheld" : row.name}</strong>
+            <small>{observed.length === 1 ? `Observed only in ${observed[0].name}`
+              : observed.length ? `Observed in ${observed.length} other tools` : "Not observed"}</small>
+          </span>
+          <ul className="cg-tags" aria-label="Source presence">{presence.map(source =>
+            <li key={source.key} className={`cg-tag ${source.observed ? "cg-tag--observed" : "cg-tag--missing"}`}>
+              {source.name} · {source.observed ? "Observed" : "Not observed"}</li>)}</ul>
+        </li>;
+      })}</ul> : <p>No matching hostnames on this page.</p>}
+      {data.items.some(row => row.name === "[withheld]") && <p>Each withheld row represents one distinct hostname.</p>}
+      {(data.page > 1 || data.total > data.page_size) && <nav aria-label="Gap inventory pages">
+        <button className="button button--secondary" type="button" disabled={data.page <= 1}
+          onClick={() => setPage(data.page - 1)}>Previous</button>
+        <button className="button button--secondary" type="button" disabled={data.page * data.page_size >= data.total}
+          onClick={() => setPage(data.page + 1)}>Next</button>
+      </nav>}
+    </>}
+  </div>;
 }
 
 export function HostnameWorksheet({ revision }: { revision: number }) {
-  const [detail, setDetail] = useState<{ filter: Filter; count: number }>();
+  const [detail, setDetail] = useState<{ filter: Exclude<Filter, GapFilter>; count: number }>();
+  const [gapFilter, setGapFilter] = useState<GapFilter>("missing_crowdstrike");
+  const [inventory, setInventory] = useState<{ source: CoveragePlatform; kind: InventoryKind; count: number }>();
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState(emptyFilters);
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ key: string; data?: Coverage; error?: string; needsKey?: boolean }>();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const [exportNeedsKey, setExportNeedsKey] = useState(false);
-  const lastButton = useRef<Filter | null>(null);
-  const buttons = useRef<Partial<Record<Filter, HTMLButtonElement | null>>>({});
+  // Several controls open the same drill-down, so focus returns to the exact control used.
+  const lastButton = useRef<string | null>(null);
+  const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
   const heading = useRef<HTMLHeadingElement>(null);
+  const gapHeading = useRef<HTMLHeadingElement>(null);
   const lastSeenId = useId();
+  const reconciliationId = useId();
+  const detailId = useId();
+  const gapId = useId();
+  const gapHeadingId = useId();
   const master = detail?.filter === "all";
   const filtering = master && (filters.deviceTypes.length > 0 || filters.platforms.length > 0 || filters.lastSeen !== "");
   const selection = new URLSearchParams({ filter: detail?.filter ?? "all" });
@@ -71,43 +119,57 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
     if (filters.lastSeen) selection.set("last_seen", filters.lastSeen);
   }
   const path = `/governance/platform-coverage?${selection}&include_items=${!!detail}&page=${page}&page_size=25`;
-  const key = `${path}:${revision}:${attempt}`;
-  useEffect(() => {
-    const controller = new AbortController();
-    void getJson<Coverage>(path, controller.signal).then(data => {
-      if (!controller.signal.aborted) setResult({ key, data });
-    }, error => {
-      if (!controller.signal.aborted) setResult({
-        key, error: message(error), needsKey: error instanceof HttpReadError && error.status === 401,
-      });
-    });
-    return () => controller.abort();
-  }, [path, key]);
-  const current = result?.key === key ? result : undefined;
+  const { current, retry } = useCoverage(path, revision);
   const data = current?.data;
-  const reporting = coveragePlatforms.some(([key]) => key === detail?.filter);
   useEffect(() => {
     if (detail) heading.current?.focus();
   }, [detail]);
   useEffect(() => {
-    if (!detail && data && lastButton.current) {
+    if (!detail && !inventory && data && lastButton.current) {
       buttons.current[lastButton.current]?.focus();
       lastButton.current = null;
     }
-  }, [data, detail]);
+  }, [data, detail, inventory]);
   function updateFilters(next: MasterFilters) {
     setPage(1);
     setExportError("");
     setExportNeedsKey(false);
     setFilters(next);
   }
-  function number(filter: Filter, count: number) {
-    return <button type="button" className="coverage-number" aria-label={`${labels[filter]}: ${recordCount(count)} hostnames`}
-      ref={el => { buttons.current[filter] = el; }}
-      onClick={() => { lastButton.current = filter; updateFilters(emptyFilters); setDetail({ filter, count }); }}>
-      {recordCount(count)}</button>;
+  function linked(id: string, filter: Exclude<Filter, GapFilter>, count: number, text = recordCount(count),
+    label = `${labels[filter]}: ${recordCount(count)} hostnames`) {
+    return <button type="button" className="coverage-number" aria-label={label}
+      ref={el => { buttons.current[id] = el; }}
+      onClick={() => {
+        lastButton.current = id;
+        if (filter === "all") { updateFilters(emptyFilters); setDetail({ filter, count }); }
+        else setInventory({ source: filter, kind: "reporting", count });
+      }}>{text}</button>;
   }
-  async function exportInventory(filter: Filter) {
+  function coverage(id: string, key: (typeof sources)[number][0], name: string, names: number, count: number) {
+    const value = coveragePercent(count, names);
+    return value ? linked(id, key, count, value,
+      `${name} coverage: ${value}. View ${recordCount(count)} reporting hostnames`)
+      : <span className="cg-unavailable">Not available</span>;
+  }
+  function exportSummary(summary: Coverage["summary"]) {
+    downloadCsv("cyber-governance-summary.csv", ["Platform", "Master data", "Reporting", "Gaps"],
+      sources.map(([key, name]) => [name, String(summary.names), String(summary[key]),
+        String(summary.names - summary[key])]));
+  }
+  // The summary layout stays visible while loading or after a failed read; values never fall back to zero.
+  const summary = detail ? undefined : data?.summary;
+  const show = (render: (s: Coverage["summary"]) => ReactNode) => summary ? render(summary)
+    : <span className="cg-placeholder">{current?.error ? "Unavailable" : "Loading…"}</span>;
+  const detailCopy = "Combined CrowdStrike, Ivanti, Intune and Zscaler hostnames. Filter by device type, platform, or last seen.";
+  const readState = <>
+    {!current && <p className="cg-state" role="status">{detail ? "Loading records…" : "Loading coverage…"}</p>}
+    {current?.error && <p className="cg-state cg-state--error" role="alert">{current.error}{" "}
+      <button className="button button--secondary" type="button" onClick={retry}>Retry</button></p>}
+    {current?.needsKey && <ModuleKeyDialog onUnlock={retry}
+      onClose={() => { setPage(1); setDetail(undefined); }}/>}
+  </>;
+  async function exportInventory() {
     setExporting(true);
     setExportError("");
     setExportNeedsKey(false);
@@ -116,13 +178,7 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
         `/governance/platform-coverage-export?${selection}`,
       );
       if (result.items.length !== result.total) throw new Error("Inventory export was incomplete; retry.");
-      if (filter === "all") {
-        downloadCsv("master-data.csv", masterColumns, masterCsvRows(result.items));
-      } else if (filter.startsWith("missing_")) {
-        downloadCsv(`${filter.slice("missing_".length)}-gaps.csv`, hostnameColumns, coverageCsvRows(result.items, false));
-      } else {
-        downloadCsv(`${filter}-inventory.csv`, coverageColumns, coverageCsvRows(result.items));
-      }
+      downloadCsv("master-data.csv", masterColumns, masterCsvRows(result.items));
     } catch (error) {
       setExportError(error instanceof Error ? error.message : "Inventory export failed.");
       setExportNeedsKey(error instanceof HttpReadError && error.status === 401);
@@ -130,111 +186,188 @@ export function HostnameWorksheet({ revision }: { revision: number }) {
       setExporting(false);
     }
   }
-  return <section className={`coverage-sheet${master ? " coverage-sheet-master" : ""}`}>
-    <h1>Cyber Governance</h1>
-    {!detail ? <p>CrowdStrike, Ivanti, Intune and Zscaler · Last-known hostname inventory</p> : <>
-      <button className="text-button" disabled={exporting}
-        onClick={() => { setPage(1); setDetail(undefined); }}>Back to summary</button>
-      <h2 tabIndex={-1} ref={heading}>{labels[detail.filter]}</h2>
-    </>}
-    {master && <div className="coverage-filters">
-      <fieldset disabled={exporting}>
-        <legend>Device type</legend>
-        <div className="coverage-filter-options">
-          {deviceTypes.map(([value, label]) => <label key={value}>
-            <input type="checkbox" checked={filters.deviceTypes.includes(value)}
-              onChange={event => updateFilters({ ...filters,
-                deviceTypes: toggle(filters.deviceTypes, value, event.target.checked) })} />
-            {label}
-          </label>)}
-          <label><input type="checkbox" disabled />Thin Client</label>
-          <label><input type="checkbox" disabled />VM</label>
+  if (inventory) return <GovernanceInventory {...inventory} revision={revision}
+    onBack={() => setInventory(undefined)}/>;
+  return <section className={`coverage-sheet cg${master ? " coverage-sheet-master" : ""}`}>
+    {!detail ? <>
+      <header className="cg-hero">
+        <div className="cg-hero__copy">
+          <p className="cg-kicker">Cyber asset reconciliation</p>
+          <h1>Cyber Governance</h1>
+          <p>Reconcile last-known endpoint coverage across CrowdStrike, Ivanti, Intune and Zscaler against the master inventory.</p>
         </div>
-        <p>Workstation includes devices without a reported subtype. Laptop and Desktop use CrowdStrike chassis data. Thin Client and VM are not verified.</p>
-      </fieldset>
-      <fieldset disabled={exporting}>
-        <legend>Platform</legend>
-        <div className="coverage-filter-options">
-          {platforms.map(([value, label]) => <label key={value}>
-            <input type="checkbox" checked={filters.platforms.includes(value)}
-              onChange={event => updateFilters({ ...filters,
-                platforms: toggle(filters.platforms, value, event.target.checked) })} />
-            {label}
-          </label>)}
+        <div className="cg-hero__actions">
+          <span className="cg-badge"><span className="cg-badge__dot" aria-hidden="true"/>Last-known inventory</span>
+          <button className="button button--secondary cg-action" type="button" disabled={!data}
+            onClick={() => data && exportSummary(data.summary)}><GovIcon name="external"/>Export summary</button>
         </div>
-      </fieldset>
-      <div className="coverage-filter-actions">
-        <label htmlFor={lastSeenId}>Last seen</label>
-        <select id={lastSeenId} value={filters.lastSeen} disabled={exporting}
-          onChange={event => {
-            const option = lastSeenOptions.find(([value]) => value === event.target.value);
-            if (option) updateFilters({ ...filters, lastSeen: option[0] });
-          }}>
-          {lastSeenOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-        <button type="button" className="text-button" disabled={!filtering || exporting}
-          onClick={() => updateFilters(emptyFilters)}>Clear filters</button>
-      </div>
-    </div>}
-    {master && <p>Fields combine active CrowdStrike, Ivanti, Intune and Zscaler observations by hostname, not verified device identity.
-      Device type, OS, serial and email prefer CrowdStrike and Ivanti; Intune and Zscaler fill OS, serial and user where those tools do not report.
-      Different reported values show as Multiple values; missing fields show as Not reported.
-      Last seen is the latest valid CrowdStrike, Ivanti or Intune device observation used by the filter.
-      Agent status is not supplied by these feeds; platform presence does not prove a running agent.</p>}
-    {!current && <p role="status">{detail ? "Loading records…" : "Loading coverage…"}</p>}
-    {current?.error && <p role="alert">{current.error} <button className="text-button" onClick={() => setAttempt(n => n + 1)}>Retry</button></p>}
-    {current?.needsKey && <ModuleKeyDialog onUnlock={() => setAttempt(n => n + 1)}
-      onClose={() => { setPage(1); setDetail(undefined); }}/>}
-    {data && (!detail ? <>
-      <div className="coverage-master"><strong>Master data</strong>{number("all", data.summary.names)}</div>
-      <table aria-label="Platform coverage"><thead><tr><th scope="col">Platform</th><th scope="col">Reporting</th><th scope="col">Gaps</th></tr></thead>
-        <tbody>{coveragePlatforms.map(([s, label]) =>
-          <tr key={s}><th scope="row">{label}</th>
-            <td>{number(s, data.summary[s])}</td><td>{number(`missing_${s}`, data.summary.names - data.summary[s])}</td></tr>)}</tbody>
-      </table>
-      <p>{!data.summary.names && "No active named inventory. "}Select a count to see its hostnames. A gap means observed only in the other tools, not a confirmed missing agent.</p>
-      <button className="button" type="button" onClick={() => downloadCsv("cyber-governance-summary.csv",
-        ["Platform", "Master data", "Reporting", "Gaps"],
-        coveragePlatforms.map(([s, label]) => [
-          label, String(data.summary.names),
-          String(data.summary[s]), String(data.summary.names - data.summary[s]),
-        ]))}>Export summary CSV</button>
+      </header>
+      {readState}
+      <>
+        <div className="cg-kpis">
+          <article className="cg-kpi cg-kpi--master">
+            <span className="cg-icon-box"><GovIcon name="database"/></span>
+            <div>
+              <h2>Master data</h2>
+              <p className="cg-kpi__value">{show(s => linked("card-all", "all", s.names))}</p>
+              <p className="cg-kpi__hint">Distinct hostnames in the governed inventory</p>
+            </div>
+          </article>
+          {sources.map(([key, name]) => <article key={key} className={`cg-kpi cg-kpi--source cg-kpi--${key}`}>
+            <h2>{name}</h2>
+            <p className="cg-kpi__hint">{sourceHints[key]}</p>
+            <dl className="cg-kpi__metrics">
+              <div><dt>Reporting</dt><dd>{show(s => linked(`card-${key}`, key, s[key]))}</dd></div>
+              <div><dt>Coverage</dt><dd>{show(s => coverage(`card-${key}-coverage`, key, name, s.names, s[key]))}</dd></div>
+            </dl>
+          </article>)}
+        </div>
+        <section className="cg-panel" aria-labelledby={reconciliationId}>
+          <header className="cg-panel__header">
+            <div>
+              <p className="cg-eyebrow">Source reconciliation</p>
+              <h2 id={reconciliationId}>Coverage and inventory gaps</h2>
+              <p>Select any linked value to review its hostnames.</p>
+            </div>
+            <span className="cg-pill">Last-known inventory</span>
+          </header>
+          <div className="cg-table-scroll" tabIndex={0} role="region" aria-label="Scrollable platform coverage">
+            <table className="cg-recon-table" aria-label="Platform coverage">
+              <thead><tr><th scope="col">Platform</th><th scope="col">Reporting</th><th scope="col">Gaps</th>
+                <th scope="col">Coverage</th></tr></thead>
+              <tbody>{sources.map(([key, name]) => <tr key={key}
+                className={summary?.names && gapFilter === `missing_${key}` ? "cg-row--selected" : undefined}>
+                <th scope="row"><span className="cg-platform">
+                  <span className={`cg-icon-box cg-icon-box--${key}`}><GovIcon name="monitor"/></span>
+                  <span><strong>{name}</strong><small>{sourceHints[key]} inventory</small></span>
+                </span></th>
+                <td>{show(s => linked(`table-${key}`, key, s[key]))}</td>
+                <td>{show(s => s.names > 0 ? <button type="button" className="coverage-number coverage-number--gap"
+                  aria-label={`${labels[`missing_${key}`]}: ${recordCount(s.names - s[key])} hostnames`}
+                  ref={el => { buttons.current[`table-missing_${key}`] = el; }}
+                  onClick={() => {
+                    lastButton.current = `table-missing_${key}`;
+                    setGapFilter(`missing_${key}`);
+                    setInventory({ source: key, kind: "gaps", count: s.names - s[key] });
+                  }}>{recordCount(s.names - s[key])}</button> : "0")}</td>
+                <td>{show(s => coverage(`table-${key}-coverage`, key, name, s.names, s[key]))}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          <p className="cg-panel__note"><GovIcon name="alert"/>
+            <span>{summary && !summary.names && "No active named inventory. "}A gap means a hostname was reported by at
+              least one other tool but not this one; it does not confirm a missing agent.</span></p>
+        </section>
+        {!!summary?.names && <section className="cg-panel" id={gapId} aria-labelledby={gapHeadingId}>
+          <header className="cg-panel__header">
+            <div>
+              <p className="cg-eyebrow">Linked inventory</p>
+              <h2 id={gapHeadingId} tabIndex={-1} ref={gapHeading}>{labels[gapFilter]}</h2>
+              <p>Representative hostnames for the selected count.</p>
+            </div>
+            <button type="button" className="button button--secondary cg-action"
+              ref={el => { buttons.current["linked-open"] = el; }}
+              onClick={() => {
+                const key = gapFilter.slice("missing_".length) as CoveragePlatform;
+                lastButton.current = "linked-open";
+                setInventory({ source: key, kind: "gaps", count: summary.names - summary[key] });
+              }}><GovIcon name="external"/>Open endpoint inventory</button>
+          </header>
+          <GapInventory key={gapFilter} filter={gapFilter} revision={revision}/>
+        </section>}
+      </>
     </> : <>
-      <p role="status">{recordCount(data.total)} matching hostnames{data.items.length > 0 &&
-        ` · Showing ${recordCount((page - 1) * data.page_size + 1)}–${recordCount((page - 1) * data.page_size + data.items.length)}`}</p>
-      {!filtering && data.total !== detail.count && <p>Inventory changed since you opened the summary. This table uses the latest count.</p>}
-      <button className="button" type="button" disabled={exporting}
-        onClick={() => void exportInventory(detail.filter)}>
-        {exporting ? "Exporting…" : master ? "Export master data CSV" : reporting ? "Export inventory CSV" : "Export gaps CSV"}
-      </button>
-      {exportError && <p role="alert">{exportError}</p>}
-      {exportNeedsKey && detail && <ModuleKeyDialog
-        onUnlock={() => { setExportNeedsKey(false); void exportInventory(detail.filter); }}
-        onClose={() => setExportNeedsKey(false)}/>}
-      {data.items.length ? <div className="coverage-table-scroll" tabIndex={0} role="region"
-        aria-label="Scrollable hostname inventory"><table aria-label="Matching hostnames"><thead><tr>
-        {(master ? masterColumns : hostnameColumns).map(label => <th key={label} scope="col">{label}</th>)}
-        {reporting && <><th scope="col">OS version</th><th scope="col">Device type</th><th scope="col">User email</th>
-          <th scope="col">Serial number</th><th scope="col">Last signed-in user</th>
-          <th scope="col">Device last seen (UTC)</th><th scope="col">BitLocker status</th></>}
-      </tr></thead><tbody>{data.items.map((row, i) => <tr key={`${page}-${i}`}>
-        <th scope="row">{row.name === "[withheld]" ? "Name withheld" : row.name}</th>
-        {coveragePlatforms.map(([key]) => <td key={key}>{row[key] ? "Yes" : "No"}</td>)}
-        {master && masterDetailValues(row).map((value, index) => <td key={masterColumns[index + hostnameColumns.length]}>
-          {index === 4 ? snapshotDate(value) : index === 7 && row.name === "[withheld]"
-            ? "Withheld" : value || "Not reported"}
-        </td>)}
-        {reporting && <><td>{row.os || "Not reported"}</td>
-          <td>{row.device_type || "Not reported"}</td><td>{row.user_email || "Not reported"}</td>
-          <td>{row.name === "[withheld]" ? "Withheld" : row.serial || "Not reported"}</td>
-          <td>{row.last_signed_in_user || "Not reported"}</td><td>{snapshotDate(row.last_seen ?? null)}</td>
-          <td title="These inventory feeds do not supply a verified BitLocker protection status.">Not reported</td></>}</tr>)}</tbody></table></div>
-        : <p>No matching hostnames on this page.</p>}
-      {data.items.some(row => row.name === "[withheld]") && <p>Each withheld row represents one distinct hostname.</p>}
-      {(page > 1 || data.total > data.page_size) && <nav aria-label="Record pages">
-        <button className="button" disabled={page === 1} onClick={() => setPage(n => n - 1)}>Previous</button>
-        <button className="button" disabled={page * data.page_size >= data.total} onClick={() => setPage(n => n + 1)}>Next</button>
-      </nav>}
-    </>)}
+      <div className="cg-detail-bar">
+        <button className="button button--secondary" type="button" disabled={master && exporting}
+          onClick={() => { setPage(1); setDetail(undefined); }}><GovIcon name="back"/>Back to summary</button>
+        <h1>Cyber Governance</h1>
+      </div>
+      <section className="cg-panel" aria-labelledby={detailId}>
+        <header className="cg-panel__header">
+          <div>
+            <p className="cg-eyebrow">Linked inventory</p>
+            <h2 id={detailId} tabIndex={-1} ref={heading}>{labels[detail.filter]}</h2>
+            <p>{detailCopy}</p>
+          </div>
+          {data && master && <button className="button button--secondary cg-action" type="button"
+            disabled={exporting} onClick={() => void exportInventory()}><GovIcon name="external"/>
+            {exporting ? "Exporting…" : master ? "Export master data CSV" : "Export inventory CSV"}
+          </button>}
+        </header>
+        <div className="cg-panel__body">
+          {master && <div className="coverage-filters">
+            <fieldset disabled={exporting}>
+              <legend>Device type</legend>
+              <div className="coverage-filter-options">
+                {deviceTypes.map(([value, label]) => <label key={value}>
+                  <input type="checkbox" checked={filters.deviceTypes.includes(value)}
+                    onChange={event => updateFilters({ ...filters,
+                      deviceTypes: toggle(filters.deviceTypes, value, event.target.checked) })} />
+                  {label}
+                </label>)}
+                <label><input type="checkbox" disabled />Thin Client</label>
+                <label><input type="checkbox" disabled />VM</label>
+              </div>
+              <p>Workstation includes devices without a reported subtype. Laptop and Desktop use CrowdStrike chassis data. Thin Client and VM are not verified.</p>
+            </fieldset>
+            <fieldset disabled={exporting}>
+              <legend>Platform</legend>
+              <div className="coverage-filter-options">
+                {platforms.map(([value, label]) => <label key={value}>
+                  <input type="checkbox" checked={filters.platforms.includes(value)}
+                    onChange={event => updateFilters({ ...filters,
+                      platforms: toggle(filters.platforms, value, event.target.checked) })} />
+                  {label}
+                </label>)}
+              </div>
+            </fieldset>
+            <div className="coverage-filter-actions">
+              <label htmlFor={lastSeenId}>Last seen</label>
+              <select id={lastSeenId} value={filters.lastSeen} disabled={exporting}
+                onChange={event => {
+                  const option = lastSeenOptions.find(([value]) => value === event.target.value);
+                  if (option) updateFilters({ ...filters, lastSeen: option[0] });
+                }}>
+                {lastSeenOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <button type="button" className="text-button" disabled={!filtering || exporting}
+                onClick={() => updateFilters(emptyFilters)}>Clear filters</button>
+            </div>
+          </div>}
+          {master && <p>Fields combine active CrowdStrike, Ivanti, Intune and Zscaler observations by hostname, not verified device identity.
+            Device type, OS, serial and email prefer CrowdStrike and Ivanti; Intune and Zscaler fill OS, serial and user where those tools do not report.
+            Different reported values show as Multiple values; missing fields show as Not reported.
+            Last seen is the latest valid CrowdStrike, Ivanti or Intune device observation used by the filter.
+            Agent status is not supplied by these feeds; platform presence does not prove a running agent.</p>}
+          {readState}
+          {data && <>
+            <p className="cg-state" role="status">{recordCount(data.total)} matching hostnames{data.items.length > 0 &&
+              ` · Showing ${recordCount((page - 1) * data.page_size + 1)}–${recordCount((page - 1) * data.page_size + data.items.length)}`}</p>
+            {!filtering && data.total !== detail.count && <p>Inventory changed since you opened the summary. This table uses the latest count.</p>}
+            {exportError && <p className="cg-state cg-state--error" role="alert">{exportError}</p>}
+            {exportNeedsKey && <ModuleKeyDialog
+              onUnlock={() => { setExportNeedsKey(false); void exportInventory(); }}
+              onClose={() => setExportNeedsKey(false)}/>}
+            {!data.items.length ? <p>No matching hostnames on this page.</p>
+              : <div className="coverage-table-scroll" tabIndex={0} role="region"
+                aria-label="Scrollable hostname inventory"><table aria-label="Matching hostnames"><thead><tr>
+                {(master ? masterColumns : hostnameColumns).map(label => <th key={label} scope="col">{label}</th>)}
+              </tr></thead><tbody>{data.items.map((row, i) => <tr key={`${page}-${i}`}>
+                <th scope="row">{row.name === "[withheld]" ? "Name withheld" : row.name}</th>
+                {sources.map(([key]) => <td key={key}>{row[key] ? "Yes" : "No"}</td>)}
+                {master && masterDetailValues(row).map((value, index) => <td key={masterColumns[index + hostnameColumns.length]}>
+                  {index === 4 ? snapshotDate(value) : index === 7 && row.name === "[withheld]"
+                    ? "Withheld" : value || "Not reported"}
+                </td>)}
+</tr>)}</tbody></table></div>}
+            {data.items.some(row => row.name === "[withheld]") && <p>Each withheld row represents one distinct hostname.</p>}
+            {(page > 1 || data.total > data.page_size) && <nav aria-label="Record pages">
+              <button className="button button--secondary" type="button" disabled={page === 1} onClick={() => setPage(n => n - 1)}>Previous</button>
+              <button className="button button--secondary" type="button" disabled={page * data.page_size >= data.total} onClick={() => setPage(n => n + 1)}>Next</button>
+            </nav>}
+          </>}
+        </div>
+      </section>
+    </>}
   </section>;
 }

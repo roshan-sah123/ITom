@@ -33,12 +33,12 @@ def test_governance_gap_csv_includes_all_matching_hostnames(governance_gap_url, 
     page = browser_context.new_page()
     page.goto(f"{governance_gap_url}cyber-governance")
     page.get_by_role("button", name="Zscaler gaps: 28 hostnames").click()
-    table = page.get_by_role("table", name="Matching hostnames")
+    table = page.get_by_role("table", name="Zscaler gap devices")
     expect(table.locator("tbody tr")).to_have_count(25)
     page.get_by_role("button", name="Next").click()
     expect(table.locator("tbody tr")).to_have_count(3)
     with page.expect_download() as downloaded:
-        page.get_by_role("button", name="Export gaps CSV").click()
+        page.get_by_role("button", name="Export inventory").click()
     download = downloaded.value
     assert download.suggested_filename == "zscaler-gaps.csv"
     with download.path().open(encoding="utf-8-sig", newline="") as file:
